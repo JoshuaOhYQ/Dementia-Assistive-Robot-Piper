@@ -1,0 +1,401 @@
+/*
+  PIPER - ESP32 voice link: microphone up, speech back (ESP32 core 3.x)
+
+  Two TCP links, both opened by the ESP32 to the robot server:
+
+    port 5001  mic      ESP32 -> PC    raw 16 kHz 16-bit mono PCM,
+                                       32 ms per packet, no header.
+
+    port 5002  speaker  PC -> ESP32    one message per spoken clip:
+                                         uint32  PCM byte count  (LE)
+                                         uint32  sample rate Hz  (LE)
+                                         int16   mono PCM        (LE)
+                                       The ESP32 answers with one 0x01
+                                       byte once the clip has played.
+
+  That 0x01 reply is what keeps the robot from transcribing its own
+  voice, so it is sent only after the audio has actually come out of
+  the speaker - not when the last bytes are merely queued in DMA.
+
+  Microphone audio pauses while a reply plays. That is deliberate: the
+  server throws away anything buffered before it listens again, and the
+  mic receiver tolerates a long gap (45 s) before calling the link dead.
+
+  1. Start  python test_chat.py  (or services/esp32_mic_receiver.py)
+     from the robot_server folder. It announces itself on the network
+     as piper-server.local (mDNS), so no IP needs to be typed in here.
+  2. Set your Wi-Fi in secrets.h, upload.
+  3. The blue LED (GPIO 2) is on while audio is streaming.
+
+  If the network blocks mDNS (some campus networks do), the sketch uses
+  SERVER_IP_FALLBACK instead - the IP the server prints when it starts.
+
+  Campus Wi-Fi (SunwayEdu-MainCampus) keeps devices from reaching each
+  other, so the ESP32 and the laptop both join the phone hotspot
+  "Obsidian" instead (2.4 GHz). Its name and password are in secrets.h.
+
+  Wiring:
+    INMP441     VDD -> 3V3   GND -> GND   L/R -> GND
+                SCK -> G19   WS  -> G4    SD  -> G34
+
+    MAX98357A   VIN -> 5V    GND -> GND
+                BCLK -> G22  LRC -> G15   DIN -> G23
+*/
+
+#include <WiFi.h>
+#include <ESPmDNS.h>
+#include <ESP_I2S.h>
+#include "secrets.h"   // WIFI_SSID, WIFI_PASS - not committed to git
+
+// ---- Settings: same Wi-Fi as the laptop
+const char *SERVER_HOSTNAME = "piper-server";   // = MDNS_HOSTNAME in config.py, no ".local"
+// Only used if the mDNS lookup fails; "" for none. This is the laptop's
+// IP on the phone hotspot "Obsidian" - the phone may hand out a new one
+// another day (run ipconfig). On the laptop's own Windows Mobile Hotspot
+// it would always be 192.168.137.1.
+const char *SERVER_IP_FALLBACK = "10.196.198.58";
+const char *ESP32_HOSTNAME = "piper-esp32";     // this board's own mDNS name
+const uint16_t MIC_PORT = 5001;
+const uint16_t SPEAKER_PORT = 5002;
+
+// ---- Microphone pins (INMP441) ----
+#define I2S_SCK 19
+#define I2S_WS  4
+#define I2S_SD  34
+
+// ---- Amplifier pins (MAX98357A) ----
+#define AMP_BCLK 22
+#define AMP_LRC  15
+#define AMP_DIN  23
+
+#define STATUS_LED  2
+#define SAMPLE_RATE 16000
+#define CHUNK       512  // 32 ms per packet - the size Silero VAD wants
+#define GAIN_SHIFT  14   // 16 = no gain, 14 = 4x louder, 13 = 8x. Raise the number if "peak" hits 100 %
+
+// Piper's own rate; every clip carries its real rate in the header,
+// so this is only what the amplifier idles at.
+#define AMP_START_RATE 22050
+
+#define PLAY_CHUNK       512    // bytes pulled from the socket per write
+#define CONNECT_TIMEOUT  600    // ms. A closed port refuses faster than this
+#define RETRY_MS         3000   // wait before trying a dead link again
+#define HEADER_TIMEOUT   4000   // ms to wait for the 8 header bytes
+#define CLIP_TIMEOUT     4000   // ms to wait for more audio mid-clip
+#define DRAIN_MARGIN_MS  150    // safety on top of the clip's own length
+#define MIC_DRAIN_MS     250    // mic audio to bin after the speaker stops
+#define MDNS_TIMEOUT     1500   // ms to wait for piper-server.local to answer
+
+I2SClass mic(I2S_NUM_0);
+I2SClass amp(I2S_NUM_1);
+
+WiFiClient micClient;
+WiFiClient speakerClient;
+
+IPAddress serverIP;          // filled in by findServer()
+bool haveServerIP = false;
+
+int32_t raw[CHUNK];
+int16_t pcm[CHUNK];
+int16_t playBuf[PLAY_CHUNK / sizeof(int16_t)];
+
+int32_t peak = 0;
+unsigned long lastReport = 0;
+unsigned long lastMicTry = 0;
+unsigned long lastSpeakerTry = 0;
+
+// millis() comparisons written so they survive the 49-day rollover
+static inline bool reached(unsigned long deadline) {
+  return (long)(millis() - deadline) >= 0;
+}
+
+static bool dueAgain(unsigned long &last, uint32_t interval) {
+  if (last != 0 && !reached(last + interval)) {
+    return false;
+  }
+  last = millis();
+  return true;
+}
+
+static uint32_t le32(const uint8_t *b) {
+  return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+
+void connectWiFi() {
+  Serial.printf("Joining Wi-Fi \"%s\"", WIFI_SSID);
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);  // no power saving: steadier audio
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.printf("\nWi-Fi connected, ESP32 IP %s\n", WiFi.localIP().toString().c_str());
+
+  // mDNS has to be running on the ESP32 before it can look names up.
+  MDNS.end();
+  if (!MDNS.begin(ESP32_HOSTNAME)) {
+    Serial.println("mDNS failed to start - will use SERVER_IP_FALLBACK.");
+  }
+}
+
+// Look up piper-server.local. Done before every mic connection attempt,
+// so a laptop that changed IP is found again without re-flashing.
+static void findServer() {
+  IPAddress ip = MDNS.queryHost(SERVER_HOSTNAME, MDNS_TIMEOUT);
+
+  if (ip != IPAddress()) {
+    if (!haveServerIP || ip != serverIP) {
+      Serial.printf("Found %s.local at %s\n", SERVER_HOSTNAME, ip.toString().c_str());
+    }
+    serverIP = ip;
+    haveServerIP = true;
+    return;
+  }
+
+  // Lookup failed: keep the last address that worked, else the fallback.
+  if (!haveServerIP && SERVER_IP_FALLBACK[0] != '\0' && serverIP.fromString(SERVER_IP_FALLBACK)) {
+    haveServerIP = true;
+  }
+  Serial.printf("%s.local did not answer (server not running, or the network blocks mDNS)%s\n",
+                SERVER_HOSTNAME, haveServerIP ? " - trying the last known IP." : ".");
+}
+
+// Read and bin microphone audio, e.g. whatever the mic picked up of
+// Piper's own voice while the speaker was playing.
+static void drainMic(uint32_t ms) {
+  unsigned long until = millis() + ms;
+  while (!reached(until)) {
+    mic.readBytes((char *)raw, sizeof(raw));
+  }
+}
+
+// Fill `dst` with exactly `need` bytes. Returns false if the link dies
+// or goes quiet for `timeoutMs`; any progress restarts that clock.
+static bool readExact(WiFiClient &client, uint8_t *dst, size_t need, uint32_t timeoutMs) {
+  size_t got = 0;
+  unsigned long deadline = millis() + timeoutMs;
+
+  while (got < need) {
+    if (!client.connected() && client.available() == 0) {
+      return false;
+    }
+
+    int n = client.read(dst + got, need - got);
+
+    if (n > 0) {
+      got += (size_t)n;
+      deadline = millis() + timeoutMs;
+    } else if (reached(deadline)) {
+      return false;
+    } else {
+      delay(1);
+    }
+  }
+
+  return true;
+}
+
+// One clip: header, audio, then the 0x01 "finished playing" reply.
+static void playClip() {
+  uint8_t header[8];
+
+  if (!readExact(speakerClient, header, sizeof(header), HEADER_TIMEOUT)) {
+    Serial.println("[speaker] header never arrived - dropping the link.");
+    speakerClient.stop();
+    return;
+  }
+
+  uint32_t payloadBytes = le32(header);
+  uint32_t rate = le32(header + 4);
+
+  // A bad header means the byte stream is out of step. There is no way
+  // to resync mid-stream, so drop the link and let it reconnect clean.
+  if (payloadBytes == 0 || (payloadBytes & 1) || rate < 8000 || rate > 48000) {
+    Serial.printf("[speaker] nonsense header (%u bytes, %u Hz) - reconnecting.\n",
+                  (unsigned)payloadBytes, (unsigned)rate);
+    speakerClient.stop();
+    return;
+  }
+
+  if (!amp.configureTX(rate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) {
+    Serial.printf("[speaker] amplifier refused %u Hz.\n", (unsigned)rate);
+    speakerClient.stop();
+    return;
+  }
+
+  const uint32_t samples = payloadBytes / sizeof(int16_t);
+  uint32_t remaining = payloadBytes;
+  unsigned long firstWrite = 0;
+
+  while (remaining > 0) {
+    size_t want = remaining < sizeof(playBuf) ? (size_t)remaining : sizeof(playBuf);
+
+    if (!readExact(speakerClient, (uint8_t *)playBuf, want, CLIP_TIMEOUT)) {
+      Serial.println("[speaker] clip cut short - dropping the link.");
+      speakerClient.stop();
+      return;
+    }
+
+    if (firstWrite == 0) {
+      firstWrite = millis();
+    }
+
+    if (amp.write(playBuf, want) != want) {
+      Serial.println("[speaker] I2S write failed.");
+      speakerClient.stop();
+      return;
+    }
+
+    remaining -= want;
+  }
+
+  // write() only queues audio for DMA. Sit out the clip's real length
+  // before answering, or the robot starts listening while the end of
+  // the sentence is still playing - and then transcribes itself.
+  uint32_t playMs = (uint32_t)(((uint64_t)samples * 1000ULL) / rate);
+  unsigned long doneAt = firstWrite + playMs + DRAIN_MARGIN_MS;
+  while (!reached(doneAt)) {
+    delay(5);
+  }
+
+  if (speakerClient.write((uint8_t)0x01) != 1) {
+    Serial.println("[speaker] could not send the finished-playing reply.");
+    speakerClient.stop();
+    return;
+  }
+
+  Serial.printf("[speaker] played %.2f s at %u Hz\n", samples / (float)rate, (unsigned)rate);
+
+  drainMic(MIC_DRAIN_MS);
+}
+
+static void ensureMicLink() {
+  if (micClient.connected()) {
+    return;
+  }
+
+  digitalWrite(STATUS_LED, LOW);
+
+  if (!dueAgain(lastMicTry, RETRY_MS)) {
+    return;
+  }
+
+  findServer();
+  if (!haveServerIP) {
+    return;
+  }
+
+  Serial.printf("Connecting mic to %s:%u ... ", serverIP.toString().c_str(), MIC_PORT);
+
+  if (!micClient.connect(serverIP, MIC_PORT, CONNECT_TIMEOUT)) {
+    Serial.println("failed. Is the robot server (python test_chat.py) running?");
+    return;
+  }
+
+  micClient.setNoDelay(true);
+  Serial.println("connected, streaming.");
+  digitalWrite(STATUS_LED, HIGH);
+  drainMic(MIC_DRAIN_MS);
+}
+
+static void ensureSpeakerLink() {
+  if (speakerClient.connected()) {
+    return;
+  }
+
+  if (!dueAgain(lastSpeakerTry, RETRY_MS)) {
+    return;
+  }
+
+  // Quiet about this one: the mic is what matters, and the server only
+  // opens this port when SPEAKER_SOURCE is "esp32" in config.py.
+  // Uses the address the mic link found; no lookup of its own.
+  if (!haveServerIP || !speakerClient.connect(serverIP, SPEAKER_PORT, CONNECT_TIMEOUT)) {
+    return;
+  }
+
+  speakerClient.setNoDelay(true);
+  Serial.printf("[speaker] connected to %s:%u - replies play on the robot.\n",
+                serverIP.toString().c_str(), SPEAKER_PORT);
+}
+
+static void streamMicBlock() {
+  // Blocks for about 32 ms, which is what paces this whole loop.
+  size_t bytesRead = mic.readBytes((char *)raw, sizeof(raw));
+  int n = bytesRead / sizeof(int32_t);
+  if (n == 0) {
+    return;
+  }
+
+  // 24-bit mic samples -> 16-bit with some gain, clipped to the int16 range.
+  for (int i = 0; i < n; i++) {
+    int32_t s = raw[i] >> GAIN_SHIFT;
+    if (s > 32767) s = 32767;
+    if (s < -32768) s = -32768;
+    pcm[i] = (int16_t)s;
+    int32_t a = (s < 0) ? -s : s;
+    if (a > peak) peak = a;
+  }
+
+  size_t toSend = n * sizeof(int16_t);
+  if (micClient.write((const uint8_t *)pcm, toSend) != toSend) {
+    Serial.println("Mic send failed - reconnecting.");
+    micClient.stop();
+    digitalWrite(STATUS_LED, LOW);
+    return;
+  }
+
+  if (millis() - lastReport > 5000) {
+    lastReport = millis();
+    Serial.printf("streaming, peak %d %%\n", (int)(100L * peak / 32768));
+    peak = 0;
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+  pinMode(STATUS_LED, OUTPUT);
+  digitalWrite(STATUS_LED, LOW);
+
+  mic.setPins(I2S_SCK, I2S_WS, -1, I2S_SD);
+  if (!mic.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_32BIT,
+                 I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT)) {
+    Serial.println("Mic I2S begin FAILED - check the pin numbers.");
+    while (true) delay(1000);
+  }
+
+  // dout only; the amplifier never sends anything back over I2S.
+  amp.setPins(AMP_BCLK, AMP_LRC, AMP_DIN, -1);
+  if (!amp.begin(I2S_MODE_STD, AMP_START_RATE, I2S_DATA_BIT_WIDTH_16BIT,
+                 I2S_SLOT_MODE_MONO)) {
+    Serial.println("Amplifier I2S begin FAILED - mic will still work.");
+  }
+
+  connectWiFi();
+}
+
+void loop() {
+  if (WiFi.status() != WL_CONNECTED) {
+    digitalWrite(STATUS_LED, LOW);
+    micClient.stop();
+    speakerClient.stop();
+    connectWiFi();
+  }
+
+  ensureMicLink();
+  ensureSpeakerLink();
+
+  // A waiting reply wins: play it, and skip the mic for that round.
+  if (speakerClient.connected() && speakerClient.available() > 0) {
+    playClip();
+    return;
+  }
+
+  if (micClient.connected()) {
+    streamMicBlock();
+  } else {
+    delay(20);   // nothing to do but wait out the reconnect cooldown
+  }
+}

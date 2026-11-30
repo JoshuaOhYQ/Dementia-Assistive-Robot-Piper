@@ -1,0 +1,10 @@
+Flask
+google-genai
+python-dotenv
+requests
+piper-tts
+playsound3
+faster-whisper
+sounddevice
+scipy
+zeroconf

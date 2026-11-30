@@ -1,0 +1,21 @@
+# Secrets (API keys, Wi-Fi passwords)
+.env
+.env.*
+esp32/**/secrets.h
+
+# Python virtual environments
+venv/
+.venv/
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+
+# Generated audio (Piper writes this on every reply)
+response.wav
+
+# Editor / OS clutter
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

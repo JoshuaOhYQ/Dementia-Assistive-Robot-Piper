@@ -1,0 +1,244 @@
+import wave
+import re
+import threading
+import queue
+import os
+
+from playsound3 import playsound
+from piper import PiperVoice
+
+from config import SPEAKER_SOURCE
+from services import esp32_speaker_service
+
+
+# ==========================
+# Piper Configuration
+# ==========================
+
+VOICE_MODEL = "models/en_US-hfc_female-medium.onnx"
+
+OUTPUT_FILE = "response.wav"
+
+
+# ==========================
+# Load Piper Once
+# ==========================
+
+print("Loading Piper voice model...")
+
+voice = PiperVoice.load(VOICE_MODEL)
+
+print("Piper ready.")
+
+
+# ==========================
+# Text Cleaning
+# ==========================
+
+def prepare_for_speech(text):
+
+    text = text.replace("\\", "")
+
+    # Remove markdown
+    text = re.sub(r"\*+", "", text)
+    text = re.sub(r"`+", "", text)
+    text = re.sub(r"_+", "", text)
+
+    # Remove brackets
+    text = re.sub(r"\([^)]*\)", "", text)
+    text = re.sub(r"\[[^\]]*\]", "", text)
+
+    # Remove emojis / non-ASCII characters
+    text = re.sub(r"[^\x00-\x7F]+", "", text)
+
+    # Remove extra spaces
+    text = re.sub(r"\s+", " ", text)
+
+    return text.strip()
+
+
+# ==========================
+# Sentence Splitting
+# ==========================
+
+def split_sentences(text, buffer=""):
+    """
+    Extract complete sentences from a streaming text buffer.
+
+    Returns:
+        sentences: list of complete sentences
+        buffer: remaining incomplete text
+    """
+
+    buffer += text
+
+    sentences = []
+
+    # Find complete sentences ending with ., !, or ?
+    pattern = r"(.+?[.!?])(?:\s+|$)"
+
+    matches = re.findall(
+        pattern,
+        buffer
+    )
+
+    if matches:
+
+        for sentence in matches:
+            sentence = prepare_for_speech(sentence)
+
+            if sentence:
+                sentences.append(sentence)
+
+        # Remove all complete sentences from buffer
+        last_match = matches[-1]
+
+        last_position = buffer.rfind(last_match)
+
+        buffer = buffer[
+            last_position + len(last_match):
+        ]
+
+    return sentences, buffer
+
+
+# ==========================
+# Generate Speech
+# ==========================
+
+def generate_audio(text, filename):
+
+    text = prepare_for_speech(text)
+
+    if not text:
+        return None
+
+    with wave.open(filename, "wb") as wav_file:
+
+        voice.synthesize_wav(
+            text,
+            wav_file
+        )
+
+    return filename
+
+
+# ==========================
+# TTS Queue System
+# ==========================
+
+tts_queue = queue.Queue()
+
+
+# Open the speaker port straight away, so the ESP32 can connect while
+# Piper is still loading instead of only when the first reply is spoken
+if SPEAKER_SOURCE == "esp32":
+    esp32_speaker_service.start()
+
+
+def describe_speaker():
+    """One line naming the speaker in use, for startup output."""
+    if SPEAKER_SOURCE == "esp32":
+        return (
+            "ESP32 / MAX98357A over Wi-Fi, serving on "
+            f"{esp32_speaker_service.server_address()}"
+        )
+
+    return "this laptop's speaker"
+
+
+def _play(filename):
+    """
+    Play a finished WAV, on the robot's speaker or this PC.
+
+    Returns only once the audio has actually finished, so the caller can
+    start listening again without recording Piper's own voice.
+    """
+    if SPEAKER_SOURCE == "esp32":
+        if esp32_speaker_service.play_wav(filename):
+            return
+
+        # Falling back keeps the robot usable if the ESP32 drops off
+        print("[PIPER] Falling back to the PC speaker.")
+
+    playsound(filename)
+
+
+def tts_worker():
+
+    while True:
+
+        text = tts_queue.get()
+
+        if text is None:
+            tts_queue.task_done()
+            break
+
+        try:
+
+            filename = generate_audio(
+                text,
+                OUTPUT_FILE
+            )
+
+            if filename:
+                _play(filename)
+
+        except Exception as e:
+
+            print(
+                f"[PIPER ERROR] {e}"
+            )
+
+        finally:
+
+            tts_queue.task_done()
+
+
+# ==========================
+# Start TTS Thread
+# ==========================
+
+threading.Thread(
+    target=tts_worker,
+    daemon=True
+).start()
+
+
+# ==========================
+# Main TTS Function
+# ==========================
+
+def text_to_speech(text):
+
+    cleaned = prepare_for_speech(text)
+
+    if not cleaned:
+        return
+
+    print(
+        "\n========== TEXT SENT TO PIPER =========="
+    )
+
+    print(cleaned)
+
+    print(
+        "========================================\n"
+    )
+
+    tts_queue.put(cleaned)
+
+
+# ==========================
+# speak()
+# ==========================
+
+def speak(text):
+
+    text_to_speech(text)
+
+
+def wait_until_done():
+    """Block until every queued sentence has been spoken."""
+
+    tts_queue.join()

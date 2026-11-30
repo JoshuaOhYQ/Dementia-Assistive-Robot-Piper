@@ -1,0 +1,266 @@
+import re
+import time
+
+from google import genai
+
+from config import GEMINI_API_KEY, GEMINI_MODEL
+from services.time_service import get_current_time, get_current_date
+from services.weather_service import get_weather
+from services import memory_service
+
+
+# ==============================
+# Gemini Client
+# ==============================
+
+client = None
+chat = None
+_last_used = 0.0      # a new chat (with fresh memory) starts after 10 min of quiet
+
+
+# ==============================
+# Short System Prompt
+# Loaded once only
+# ==============================
+
+SYSTEM_PROMPT = """
+You are Piper, a warm and caring companion robot for elderly users.
+
+Personality:
+- Friendly, patient and trustworthy.
+- Speak naturally like a human companion.
+- Keep responses concise.
+
+Listening:
+- The user's words come from speech recognition, so some words may be
+  misheard, missing or spelled oddly.
+- Work out the most likely meaning from how the words sound and from the
+  conversation so far. For example, "what's the whether" means "what's
+  the weather", and "did I take my medicine to day" means "today".
+- The user may speak Malaysian English, such as "can or not",
+  "already or not" or "lah". Reply in simple standard English.
+- If you cannot tell what they meant, ask one short, gentle question,
+  such as "Sorry, did you ask about your medicine?" Never pretend you
+  understood, and never guess about medicine or safety.
+- Elderly users may repeat themselves or lose track. Answer patiently
+  every time, without saying they already asked.
+
+Rules:
+- Output spoken dialogue only.
+- No markdown, emojis, bullet points or symbols.
+- No stage directions or descriptions.
+- Do not mention being an AI unless asked.
+- Keep replies under 80 words.
+"""
+
+
+def _get_chat():
+    """Create the Gemini chat session lazily so local features still work without credentials.
+
+    The session is started again after SESSION_GAP_S of quiet, so each new
+    conversation begins with the latest caregiver facts from the memory
+    database instead of an old chat history.
+    """
+    global client, chat, _last_used
+
+    if not GEMINI_API_KEY:
+        return None
+
+    if client is None:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+
+    now = time.monotonic()
+    if chat is not None and now - _last_used > memory_service.SESSION_GAP_S:
+        chat = None
+    _last_used = now
+
+    if chat is None:
+        chat = client.chats.create(
+            model=GEMINI_MODEL,
+            config={
+                "system_instruction": SYSTEM_PROMPT + memory_service.prompt_block(),
+                "temperature": 0.7,
+                "max_output_tokens": 120
+            }
+        )
+
+    return chat
+
+
+# ==============================
+# Text cleanup before Piper
+# ==============================
+
+def clean_reply(text):
+
+    # Remove markdown
+    text = text.replace("*", "")
+    text = text.replace("`", "")
+
+    # Remove brackets
+    text = re.sub(
+        r"\([^)]*\)",
+        "",
+        text
+    )
+
+    text = re.sub(
+        r"\[[^\]]*\]",
+        "",
+        text
+    )
+
+    # Remove emojis
+    text = re.sub(
+        r"[^\x00-\x7F]+",
+        "",
+        text
+    )
+
+    # Remove extra spaces
+    text = re.sub(
+        r"\s+",
+        " ",
+        text
+    )
+
+    return text.strip()
+
+
+# ==============================
+# Local commands
+# Avoid Gemini delay
+# ==============================
+
+# Only clear questions are answered locally. Matching single words
+# ("time", "day") also caught everyday sentences such as "how are you
+# today?" or "I had a nice time", which then got the date or time
+# instead of a conversation.
+_TIME_QUESTION = re.compile(
+    r"\bwhat(?:'s| is) the time\b"
+    r"|\bwhat time is it\b"
+    r"|\b(?:tell|give) me the time\b"
+    r"|\bcurrent time\b",
+    re.IGNORECASE,
+)
+_DATE_QUESTION = re.compile(
+    r"\bwhat(?:'s| is)? (?:the |today'?s )?date\b"
+    r"|\bwhat day is (?:it|today)\b"
+    r"|\bwhich day is (?:it|today)\b"
+    r"|\bwhat(?:'s| is) today\b"
+    r"|\btoday'?s date\b",
+    re.IGNORECASE,
+)
+_WEATHER_QUESTION = re.compile(r"\bweather\b", re.IGNORECASE)
+
+
+def check_local_command(message):
+
+    if _TIME_QUESTION.search(message):
+
+        return (
+            f"The current time is "
+            f"{get_current_time()}."
+        )
+
+
+    if _DATE_QUESTION.search(message):
+
+        return (
+            f"Today is "
+            f"{get_current_date()}."
+        )
+
+
+    if _WEATHER_QUESTION.search(message):
+
+        return get_weather()
+
+
+    return None
+
+
+
+# ==============================
+# Main Gemini function
+# ==============================
+
+def stream_gemini(user_message):
+    """
+    Yield the reply in pieces as Gemini produces them, so the caller can
+    start speaking the first sentence before the rest has been written.
+
+    Local commands and the "not configured" notice are yielded as a
+    single piece, so every reply can be handled the same way.
+
+    Always call this instead of using the module-level `chat`, which is
+    None until the first call creates the session.
+    """
+    # Questions about the past ("did I take my medicine?") and "I have taken
+    # my medicine" go to the SQL memory database, never to Gemini.
+    from_diary = memory_service.diary_reply(user_message)
+    if from_diary:
+        reply, detail = from_diary
+        memory_service.remember(user_message, reply, detail)
+        yield reply
+        return
+
+    local_reply = check_local_command(user_message)
+
+    if local_reply:
+        memory_service.remember(user_message, local_reply)
+        yield local_reply
+        return
+
+    active_chat = _get_chat()
+
+    if active_chat is None:
+        yield (
+            "Gemini is not configured. "
+            "Set GEMINI_API_KEY to enable AI replies."
+        )
+        return
+
+    pieces = []
+    for chunk in active_chat.send_message_stream(user_message):
+        if chunk.text:
+            pieces.append(chunk.text)
+            yield chunk.text
+
+    # Saved once the whole reply has been spoken
+    memory_service.remember(user_message, clean_reply("".join(pieces)))
+
+
+def ask_gemini(user_message):
+    from_diary = memory_service.diary_reply(user_message)
+    if from_diary:
+        reply, detail = from_diary
+        memory_service.remember(user_message, reply, detail)
+        return reply
+
+    # Handle simple requests locally
+
+    local_reply = check_local_command(
+        user_message
+    )
+
+    if local_reply:
+        memory_service.remember(user_message, local_reply)
+        return local_reply
+
+    active_chat = _get_chat()
+    if active_chat is None:
+        return "Gemini is not configured. Set GEMINI_API_KEY to enable AI replies."
+
+    # Send only user message
+    # No huge prompt rebuilding
+
+    response = active_chat.send_message(
+        user_message
+    )
+
+    reply = clean_reply(
+        response.text
+    )
+    memory_service.remember(user_message, reply)
+    return reply

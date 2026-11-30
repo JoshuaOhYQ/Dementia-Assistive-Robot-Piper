@@ -26,7 +26,8 @@ log = logging.getLogger("piper.bridge")
 # 1. Prompt construction
 # ---------------------------------------------------------------------------
 
-def build_system_prompt(home: SmartHome, diary_lines: list[str] | None = None) -> str:
+def build_system_prompt(home: SmartHome, diary_lines: list[str] | None = None,
+                        memory_lines: list[str] | None = None) -> str:
     device_lines = []
     for dev_id, d in config.DEVICES.items():
         if not d.get("voice_control", True):
@@ -39,6 +40,7 @@ def build_system_prompt(home: SmartHome, diary_lines: list[str] | None = None) -
     kinds = ", ".join(f'"{k}"' for k in KINDS)
     windows = ", ".join(f'"{w}"' for w in WINDOWS)
     things = ", ".join(f'"{t}"' for t in list(config.DEVICES) + ["medicine"])
+    memory = "\n".join(f"  {l}" for l in (memory_lines or [])) or "  (this is the start of a new conversation)"
 
     return f"""You are PIPER, a calm and patient companion robot for an elderly person
 living with early-to-moderate dementia. Speak in short, plain sentences. Never rush
@@ -49,6 +51,15 @@ CURRENT STATE OF THE HOME:
 
 WHAT THEY HAVE DONE TODAY (from your memory):
 {diary}
+
+THE CONVERSATION SO FAR, AND WHAT THEIR FAMILY HAS TOLD YOU:
+{memory}
+  Use this only to understand what they mean ("and the fan too", "what about
+  yesterday?", "that one") and to talk warmly about their family. It is NOT a
+  record of what happened: whether they took medicine or switched something
+  off is ALWAYS answered with "query", even if it was mentioned earlier.
+  If they repeat a question, answer it fully and kindly, as if for the first
+  time. Never say "you already asked" or "as I said".
 
 DEVICES YOU MAY CONTROL:
 {chr(10).join(device_lines)}

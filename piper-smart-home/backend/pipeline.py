@@ -18,6 +18,7 @@ import command_bridge
 import diary_query
 import gemini_client
 from diary import Diary
+from memory import NOT_REMEMBERED, Memory
 from smart_home import SmartHome
 
 
@@ -31,11 +32,27 @@ def process(text: str, home: SmartHome, diary: Diary, source: str = "voice") -> 
     Returns speech plus everything needed for the test log: what was accepted,
     what was refused, whether the hardware confirmed, which diary lookup ran,
     and where the time went.
+
+    The exchange is then saved to conversational memory (memory.py), so the
+    next sentence is understood in context. Test runs (source "eval",
+    "accuracy") are not remembered.
     """
+    remember = source not in NOT_REMEMBERED
+    memory = Memory.for_diary(diary) if remember else None
+    result = _process(text, home, diary, source, memory)
+    if memory is not None:
+        t_mem = time.perf_counter()
+        memory.record(text, result)
+        result["timing_ms"]["memory"] = round((time.perf_counter() - t_mem) * 1000, 1)
+    return result
+
+
+def _process(text: str, home: SmartHome, diary: Diary, source: str, memory) -> dict:
     t_start = time.perf_counter()
 
     diary_lines = Diary.as_lines(diary.today(limit=12))
-    prompt = command_bridge.build_system_prompt(home, diary_lines)
+    memory_lines = memory.context(text) if memory is not None else None
+    prompt = command_bridge.build_system_prompt(home, diary_lines, memory_lines)
 
     t_llm = time.perf_counter()
     raw = gemini_client.ask(prompt, text)

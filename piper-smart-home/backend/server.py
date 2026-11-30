@@ -34,6 +34,7 @@ from flask import Flask, jsonify, request
 import config
 import pipeline
 from diary import Diary
+from memory import Memory
 from rules import RuleEngine
 from smart_home import SmartHome
 
@@ -58,6 +59,7 @@ LOG_FIELDS = ["id", "time", "source", "text", "llm_mode", "accepted", "rejected"
 app = Flask(__name__)
 
 diary = Diary()
+Memory.for_diary(diary).forget_older_than()   # privacy: old conversation is deleted
 home = SmartHome(on_state_change=diary.state_logger())   # stove knob etc. -> diary
 
 # One utterance at a time — the report's single-loop design. A second request

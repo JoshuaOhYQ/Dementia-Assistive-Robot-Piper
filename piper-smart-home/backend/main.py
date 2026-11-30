@@ -22,6 +22,7 @@ import config
 import gemini_client
 import pipeline
 from diary import Diary
+from memory import Memory
 from rules import RuleEngine
 from smart_home import SmartHome
 
@@ -86,6 +87,10 @@ def main():
     print(f"  gemini : {'live' if gemini_client._model else 'offline stub'}\n")
 
     diary = Diary()
+    memory = Memory.for_diary(diary)
+    removed = memory.forget_older_than()          # privacy: old conversation is deleted
+    if removed:
+        log.info("memory: deleted %d conversation lines older than the keep limit", removed)
     home = SmartHome(on_state_change=diary.state_logger())   # stove knob etc. -> diary
     if not home.connect():
         print("  !! broker not reachable. Is Mosquitto running?")
@@ -110,7 +115,8 @@ def main():
                 time.sleep(1.5)
         else:
             print("  Type what the person says. 'state' prints the house, "
-                  "'diary' prints today, Ctrl-C to quit.\n")
+                  "'diary' prints today, 'memory' prints what PIPER remembers, "
+                  "Ctrl-C to quit.\n")
             while True:
                 try:
                     line = input("  YOU  : ").strip()
@@ -120,6 +126,10 @@ def main():
                     continue
                 if line == "state":
                     print(f"  {home.describe()}")
+                    continue
+                if line == "memory":
+                    for l in memory.context("") or ["(nothing remembered yet)"]:
+                        print(f"   {l}")
                     continue
                 if line == "diary":
                     for l in Diary.as_lines(diary.today()):

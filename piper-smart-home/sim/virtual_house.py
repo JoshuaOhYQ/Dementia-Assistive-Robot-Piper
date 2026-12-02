@@ -33,6 +33,7 @@ NODE_ID = "house01"
 DEVICES = {
     "living_light":  {"type": "switch",   "allow_on": True},
     "bedroom_light": {"type": "switch",   "allow_on": True},
+    "kitchen_light": {"type": "switch",   "allow_on": True},
     "fan":           {"type": "dimmable", "allow_on": True},
     "stove":         {"type": "switch",   "allow_on": False},
 }

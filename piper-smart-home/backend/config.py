@@ -45,6 +45,13 @@ DEVICES = {
         "actions": ["on", "off", "toggle"],
         "allow_on": True,
     },
+    "kitchen_light": {
+        "type": SWITCH,
+        "friendly": "kitchen light",
+        "aliases": ["kitchen light", "kitchen lamp", "light in the kitchen"],
+        "actions": ["on", "off", "toggle"],
+        "allow_on": True,
+    },
     "fan": {
         "type": DIMMABLE,
         "friendly": "fan",

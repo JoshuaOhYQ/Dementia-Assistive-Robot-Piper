@@ -18,7 +18,8 @@
  * WIRING (all outputs active-HIGH; an LED + 220R to GND is enough to demo)
  *   GPIO 26 -> living room light   (LED / relay IN1)
  *   GPIO 27 -> bedroom light       (LED / relay IN2)
- *   GPIO 25 -> fan                 (LED via PWM / motor driver)
+ *   GPIO 18 -> kitchen light       (LED)
+ *   GPIO 25 -> fan                 (SG90 servo signal: sweeps like an oscillating fan)
  *   GPIO 33 -> stove indicator     (RED LED / relay IN3)
  *   GPIO 14 <- occupancy input     (PIR OUT, or a pushbutton to 3V3 for testing)
  *   GPIO 32 <- stove knob           (push button to GND, internal pull-up)
@@ -49,7 +50,7 @@
 #else
   const char *WIFI_SSID     = "BigDong";
   const char *WIFI_PASS     = "645619123";
-  const char *MQTT_HOST     = "172.20.10.2";      // the IP from preflight
+  const char *MQTT_HOST     = "172.20.10.5";      // the IP from preflight
   const uint16_t MQTT_PORT  = 1883;
 #endif
 
@@ -83,6 +84,7 @@ struct Device {
 Device devices[] = {
   { "living_light",  26, SWITCH_DEV,   true,  false, 0, "boot", "boot" },
   { "bedroom_light", 27, SWITCH_DEV,   true,  false, 0, "boot", "boot" },
+  { "kitchen_light", 18, SWITCH_DEV,   true,  false, 0, "boot", "boot" },
   { "fan",           25, DIMMABLE_DEV, true,  false, 0, "boot", "boot" },
   { "stove",         33, SWITCH_DEV,   false, false, 0, "boot", "boot" },  // safety: off-only
 };
@@ -93,10 +95,20 @@ const uint8_t PIN_STOVE_KNOB = 32;     // push button -> GND
 const uint32_t KNOB_DEBOUNCE_MS = 50;
 const uint8_t PIN_HEARTBEAT = 2;
 
-// LEDC (PWM) settings for the fan
-const uint8_t FAN_CHANNEL   = 0;
-const uint32_t FAN_FREQ_HZ  = 5000;
-const uint8_t FAN_RES_BITS  = 8;      // 0-255
+// Fan = SG90 (180 degree) servo that sweeps side to side like an oscillating
+// fan. ON = sweep, the % value sets how fast it sweeps, OFF = park at the
+// centre and stop the signal (so the servo does not buzz).
+// Driven with the ESP32's own LEDC PWM at 50 Hz, so no extra library is needed.
+const uint8_t  FAN_CHANNEL     = 0;
+const uint32_t SERVO_FREQ_HZ   = 50;      // standard servo frame: 20 ms
+const uint8_t  SERVO_RES_BITS  = 14;      // 0-16383 over 20 ms
+const uint16_t SERVO_MIN_US    = 500;     // pulse at 0 degrees (SG90)
+const uint16_t SERVO_MAX_US    = 2400;    // pulse at 180 degrees (SG90)
+const int      FAN_SWEEP_MIN   = 45;      // sweep limits in degrees
+const int      FAN_SWEEP_MAX   = 135;
+const int      FAN_REST        = 90;      // parked position when off
+const uint16_t FAN_SLOW_MS     = 30;      // ms per degree at 1 %
+const uint16_t FAN_FAST_MS     = 6;       // ms per degree at 100 %
 
 // ===========================================================================
 // 3. GLOBALS
@@ -117,6 +129,10 @@ bool     knobLastRead       = HIGH;
 uint32_t knobChangedAt      = 0;
 uint32_t mqttRetryAt        = 0;
 uint16_t mqttBackoffMs      = 1000;   // grows to 30 s
+int      fanAngle           = FAN_REST;
+int      fanDir             = 1;
+uint32_t fanLastStep        = 0;
+uint32_t fanParkUntil       = 0;      // when to stop the signal after parking, 0 = no pending park
 
 // ===========================================================================
 // 4. HELPERS
@@ -130,17 +146,17 @@ Device *findDevice(const char *id) {
 }
 
 /* The LEDC (PWM) API changed between ESP32 Arduino core 2.x and 3.x.
-   These two wrappers let the same sketch compile on either. */
-inline void fanPwmInit(uint8_t pin) {
+   These wrappers let the same sketch compile on either. */
+inline void servoPwmInit(uint8_t pin) {
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-  ledcAttach(pin, FAN_FREQ_HZ, FAN_RES_BITS);
+  ledcAttach(pin, SERVO_FREQ_HZ, SERVO_RES_BITS);
 #else
-  ledcSetup(FAN_CHANNEL, FAN_FREQ_HZ, FAN_RES_BITS);
+  ledcSetup(FAN_CHANNEL, SERVO_FREQ_HZ, SERVO_RES_BITS);
   ledcAttachPin(pin, FAN_CHANNEL);
 #endif
 }
 
-inline void fanPwmWrite(uint8_t pin, uint8_t duty) {
+inline void servoPwmWrite(uint8_t pin, uint32_t duty) {
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcWrite(pin, duty);
 #else
@@ -149,12 +165,47 @@ inline void fanPwmWrite(uint8_t pin, uint8_t duty) {
 #endif
 }
 
+// Pulse width in microseconds -> LEDC duty (0 = no pulse at all).
+inline void servoWriteUs(uint8_t pin, uint32_t us) {
+  servoPwmWrite(pin, us * ((1UL << SERVO_RES_BITS) - 1) / 20000UL);
+}
+
+inline void servoWriteAngle(uint8_t pin, int angle) {
+  angle = constrain(angle, 0, 180);
+  servoWriteUs(pin, SERVO_MIN_US + (uint32_t)angle * (SERVO_MAX_US - SERVO_MIN_US) / 180);
+}
+
 void applyOutput(Device *d) {
   if (d->type == DIMMABLE_DEV) {
-    uint8_t duty = d->state ? map(d->value, 0, 100, 0, 255) : 0;
-    fanPwmWrite(d->pin, duty);
+    if (d->state && d->value > 0) {
+      fanParkUntil = 0;                       // sweeping is done in updateFan()
+    } else {
+      fanAngle = FAN_REST;                    // park at the centre...
+      servoWriteAngle(d->pin, FAN_REST);
+      fanParkUntil = millis() + 600;          // ...then stop the signal
+    }
   } else {
     digitalWrite(d->pin, d->state ? HIGH : LOW);
+  }
+}
+
+// Called every loop: one small step of the sweep while the fan is on.
+void updateFan(uint32_t now) {
+  Device *f = findDevice("fan");
+  if (!f) return;
+
+  if (f->state && f->value > 0) {
+    uint16_t stepMs = map(constrain(f->value, 1, 100), 1, 100, FAN_SLOW_MS, FAN_FAST_MS);
+    if (now - fanLastStep >= stepMs) {
+      fanLastStep = now;
+      fanAngle += fanDir;
+      if (fanAngle >= FAN_SWEEP_MAX) { fanAngle = FAN_SWEEP_MAX; fanDir = -1; }
+      if (fanAngle <= FAN_SWEEP_MIN) { fanAngle = FAN_SWEEP_MIN; fanDir = 1; }
+      servoWriteAngle(f->pin, fanAngle);
+    }
+  } else if (fanParkUntil && (int32_t)(now - fanParkUntil) >= 0) {
+    servoWriteUs(f->pin, 0);                  // parked: no pulses, no buzzing
+    fanParkUntil = 0;
   }
 }
 
@@ -314,7 +365,7 @@ void connectWiFi() {
   uint32_t start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
     // keep the stove knob working while we wait for Wi-Fi
-    for (int i = 0; i < 30; i++) { handleStoveKnob(millis()); delay(10); }
+    for (int i = 0; i < 30; i++) { handleStoveKnob(millis()); updateFan(millis()); delay(10); }
     Serial.print('.');
   }
   if (WiFi.status() == WL_CONNECTED) {
@@ -376,8 +427,8 @@ void setup() {
 
   for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
     if (devices[i].type == DIMMABLE_DEV) {
-      fanPwmInit(devices[i].pin);
-      fanPwmWrite(devices[i].pin, 0);
+      servoPwmInit(devices[i].pin);           // fan servo: park at the centre
+      applyOutput(&devices[i]);
     } else {
       pinMode(devices[i].pin, OUTPUT);
       digitalWrite(devices[i].pin, LOW);
@@ -396,6 +447,7 @@ void setup() {
 
 void loop() {
   handleStoveKnob(millis());     // first, so the knob works with no network
+  updateFan(millis());           // keep the fan sweeping even while reconnecting
 
   if (WiFi.status() != WL_CONNECTED) {
     digitalWrite(PIN_HEARTBEAT, LOW);

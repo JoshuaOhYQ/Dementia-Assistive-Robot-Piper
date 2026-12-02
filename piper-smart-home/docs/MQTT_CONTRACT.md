@@ -54,6 +54,7 @@ Rules of thumb used here (defensible in a viva):
 |---|---|---|---|---|
 | `living_light` | Living room light | switch | 26 | `on`, `off`, `toggle` |
 | `bedroom_light` | Bedroom light | switch | 27 | `on`, `off`, `toggle` |
+| `kitchen_light` | Kitchen light | switch | 18 | `on`, `off`, `toggle` |
 | `fan` | Living room fan | dimmable | 25 (LEDC PWM) | `on`, `off`, `set` (`value` 0–100) |
 | `stove` | Stove power relay | switch | 33 | `off` only, and only from `source: "rule"` (or the carer dashboard, `"manual"`). **No voice control.** |
 

@@ -19,7 +19,7 @@
  *   GPIO 26 -> living room light   (LED / relay IN1)
  *   GPIO 27 -> bedroom light       (LED / relay IN2)
  *   GPIO 18 -> kitchen light       (LED)
- *   GPIO 25 -> fan                 (SG90 servo signal: sweeps like an oscillating fan)
+ *   GPIO 25 -> fan                 (SG90 360-degree continuous servo: spins the fan blades)
  *   GPIO 33 -> stove indicator     (RED LED / relay IN3)
  *   GPIO 14 <- occupancy input     (PIR OUT, or a pushbutton to 3V3 for testing)
  *   GPIO 32 <- stove knob           (push button to GND, internal pull-up)
@@ -95,20 +95,21 @@ const uint8_t PIN_STOVE_KNOB = 32;     // push button -> GND
 const uint32_t KNOB_DEBOUNCE_MS = 50;
 const uint8_t PIN_HEARTBEAT = 2;
 
-// Fan = SG90 (180 degree) servo that sweeps side to side like an oscillating
-// fan. ON = sweep, the % value sets how fast it sweeps, OFF = park at the
-// centre and stop the signal (so the servo does not buzz).
+// Fan = SG90 360-degree (continuous rotation) servo spinning the fan blades.
+// For this servo the pulse width sets SPEED, not angle:
+//   1500 us = stop, further from 1500 = faster (above = one way, below = the other).
+// ON = spin, the % value sets the speed, OFF = stop sending pulses (no creep).
+// Speed changes ramp gently so the start-up current does not reset the ESP32.
 // Driven with the ESP32's own LEDC PWM at 50 Hz, so no extra library is needed.
 const uint8_t  FAN_CHANNEL     = 0;
 const uint32_t SERVO_FREQ_HZ   = 50;      // standard servo frame: 20 ms
 const uint8_t  SERVO_RES_BITS  = 14;      // 0-16383 over 20 ms
-const uint16_t SERVO_MIN_US    = 500;     // pulse at 0 degrees (SG90)
-const uint16_t SERVO_MAX_US    = 2400;    // pulse at 180 degrees (SG90)
-const int      FAN_SWEEP_MIN   = 45;      // sweep limits in degrees
-const int      FAN_SWEEP_MAX   = 135;
-const int      FAN_REST        = 90;      // parked position when off
-const uint16_t FAN_SLOW_MS     = 30;      // ms per degree at 1 %
-const uint16_t FAN_FAST_MS     = 6;       // ms per degree at 100 %
+const int      FAN_STOP_US     = 1500;    // no movement (adjust if yours creeps here)
+const int      FAN_SLOW_DELTA  = 80;      // 1 %   -> 1500 + 80  = 1580 us (slowest that still turns)
+const int      FAN_FAST_DELTA  = 500;     // 100 % -> 1500 + 500 = 2000 us (full speed)
+const int      FAN_DIRECTION   = 1;       // change to -1 to spin the other way
+const int      FAN_RAMP_US     = 10;      // pulse change per step while speeding up/down
+const uint16_t FAN_RAMP_MS     = 20;      // one ramp step every 20 ms
 
 // ===========================================================================
 // 3. GLOBALS
@@ -129,10 +130,9 @@ bool     knobLastRead       = HIGH;
 uint32_t knobChangedAt      = 0;
 uint32_t mqttRetryAt        = 0;
 uint16_t mqttBackoffMs      = 1000;   // grows to 30 s
-int      fanAngle           = FAN_REST;
-int      fanDir             = 1;
+int      fanPulseUs         = FAN_STOP_US;   // pulse currently being sent
 uint32_t fanLastStep        = 0;
-uint32_t fanParkUntil       = 0;      // when to stop the signal after parking, 0 = no pending park
+bool     fanSignalOn        = false;         // false = no pulses at all (fully stopped)
 
 // ===========================================================================
 // 4. HELPERS
@@ -170,43 +170,40 @@ inline void servoWriteUs(uint8_t pin, uint32_t us) {
   servoPwmWrite(pin, us * ((1UL << SERVO_RES_BITS) - 1) / 20000UL);
 }
 
-inline void servoWriteAngle(uint8_t pin, int angle) {
-  angle = constrain(angle, 0, 180);
-  servoWriteUs(pin, SERVO_MIN_US + (uint32_t)angle * (SERVO_MAX_US - SERVO_MIN_US) / 180);
+// Target pulse for the fan's current state: stop, or a speed from 1-100 %.
+int fanTargetUs(const Device *f) {
+  if (!f->state || f->value == 0) return FAN_STOP_US;
+  int delta = map(constrain(f->value, 1, 100), 1, 100, FAN_SLOW_DELTA, FAN_FAST_DELTA);
+  return FAN_STOP_US + FAN_DIRECTION * delta;
 }
 
 void applyOutput(Device *d) {
   if (d->type == DIMMABLE_DEV) {
-    if (d->state && d->value > 0) {
-      fanParkUntil = 0;                       // sweeping is done in updateFan()
-    } else {
-      fanAngle = FAN_REST;                    // park at the centre...
-      servoWriteAngle(d->pin, FAN_REST);
-      fanParkUntil = millis() + 600;          // ...then stop the signal
-    }
+    // The fan is ramped towards its new speed in updateFan(); nothing to do here.
+    (void)d;
   } else {
     digitalWrite(d->pin, d->state ? HIGH : LOW);
   }
 }
 
-// Called every loop: one small step of the sweep while the fan is on.
+// Called every loop: ramps the fan pulse towards the target speed, and cuts the
+// signal completely once it has slowed to a stop, so the servo cannot creep.
 void updateFan(uint32_t now) {
   Device *f = findDevice("fan");
   if (!f) return;
+  if (now - fanLastStep < FAN_RAMP_MS) return;
+  fanLastStep = now;
 
-  if (f->state && f->value > 0) {
-    uint16_t stepMs = map(constrain(f->value, 1, 100), 1, 100, FAN_SLOW_MS, FAN_FAST_MS);
-    if (now - fanLastStep >= stepMs) {
-      fanLastStep = now;
-      fanAngle += fanDir;
-      if (fanAngle >= FAN_SWEEP_MAX) { fanAngle = FAN_SWEEP_MAX; fanDir = -1; }
-      if (fanAngle <= FAN_SWEEP_MIN) { fanAngle = FAN_SWEEP_MIN; fanDir = 1; }
-      servoWriteAngle(f->pin, fanAngle);
-    }
-  } else if (fanParkUntil && (int32_t)(now - fanParkUntil) >= 0) {
-    servoWriteUs(f->pin, 0);                  // parked: no pulses, no buzzing
-    fanParkUntil = 0;
+  int target = fanTargetUs(f);
+  if (target == FAN_STOP_US && fanPulseUs == FAN_STOP_US) {
+    if (fanSignalOn) { servoWriteUs(f->pin, 0); fanSignalOn = false; }   // stopped: no pulses
+    return;
   }
+
+  if (fanPulseUs < target)      fanPulseUs = min(fanPulseUs + FAN_RAMP_US, target);
+  else if (fanPulseUs > target) fanPulseUs = max(fanPulseUs - FAN_RAMP_US, target);
+  servoWriteUs(f->pin, fanPulseUs);
+  fanSignalOn = true;
 }
 
 /* Publish retained state for one device. This is the ONLY place state leaves
@@ -427,8 +424,8 @@ void setup() {
 
   for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
     if (devices[i].type == DIMMABLE_DEV) {
-      servoPwmInit(devices[i].pin);           // fan servo: park at the centre
-      applyOutput(&devices[i]);
+      servoPwmInit(devices[i].pin);           // fan servo: start with no pulses (stopped)
+      servoWriteUs(devices[i].pin, 0);
     } else {
       pinMode(devices[i].pin, OUTPUT);
       digitalWrite(devices[i].pin, LOW);
@@ -447,7 +444,7 @@ void setup() {
 
 void loop() {
   handleStoveKnob(millis());     // first, so the knob works with no network
-  updateFan(millis());           // keep the fan sweeping even while reconnecting
+  updateFan(millis());           // keep the fan running even while reconnecting
 
   if (WiFi.status() != WL_CONNECTED) {
     digitalWrite(PIN_HEARTBEAT, LOW);

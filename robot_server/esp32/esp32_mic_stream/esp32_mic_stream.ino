@@ -21,7 +21,7 @@
   server throws away anything buffered before it listens again, and the
   mic receiver tolerates a long gap (45 s) before calling the link dead.
 
-  1. Start  python test_chat.py  (or services/esp32_mic_receiver.py)
+  1. Start  python run_piper.py  (or services/esp32_mic_receiver.py)
      from the robot_server folder. It announces itself on the network
      as piper-server.local (mDNS), so no IP needs to be typed in here.
   2. Set your Wi-Fi in secrets.h, upload.
@@ -333,7 +333,7 @@ static void ensureMicLink() {
   Serial.printf("Connecting mic to %s:%u ... ", serverIP.toString().c_str(), MIC_PORT);
 
   if (!micClient.connect(serverIP, MIC_PORT, CONNECT_TIMEOUT)) {
-    Serial.println("failed. Is the robot server (python test_chat.py) running?");
+    Serial.println("failed. Is the robot server (python run_piper.py) running?");
     return;
   }
 

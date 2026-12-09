@@ -2,14 +2,14 @@
 PIPER - real-room microphone test: how far away, and in how much noise,
 does the INMP441 still hear you, and does Whisper get the words right?
 
-It uses exactly the same listening code as test_chat.py
+It uses exactly the same listening code as run_piper.py
 (services/whisper_service.py), so the results match what the robot does.
 
     python mic_range_test.py --condition "quiet bedroom"
     python mic_range_test.py --condition "fan on"
     python mic_range_test.py --condition "TV on" --distances 1,2,3 --repeats 3
 
-Close test_chat.py first (only one program can receive the ESP32 audio).
+Close run_piper.py first (only one program can receive the ESP32 audio).
 
 What happens:
   1. Stay quiet for 5 s: it measures the room noise.

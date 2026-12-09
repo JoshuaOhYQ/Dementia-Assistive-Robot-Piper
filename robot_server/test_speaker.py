@@ -134,7 +134,7 @@ def main():
     else:
         print(f"[1] Opening speaker port {ESP32_SPEAKER_PORT} ...")
         if not spk.start():
-            print("    FAIL - port is in use. Close test_chat.py / app.py "
+            print("    FAIL - port is in use. Close run_piper.py / app.py "
                   "and try again.")
             sys.exit(1)
 

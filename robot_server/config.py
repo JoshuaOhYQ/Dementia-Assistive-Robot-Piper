@@ -57,7 +57,7 @@ MIN_LEVEL_DBFS = _optional_float("MIN_LEVEL_DBFS")
 # Words Whisper should expect. Add family names, places and medicines.
 WHISPER_VOCAB = os.getenv(
     "WHISPER_VOCAB",
-    "Hey Piper, medicine, tablets, doctor, appointment, weather, "
+    "Hey, medicine, tablets, doctor, appointment, weather, "
     "breakfast, lunch, dinner, lah, already or not, can or not",
 )
 

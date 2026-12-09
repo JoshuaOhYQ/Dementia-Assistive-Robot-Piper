@@ -8,20 +8,29 @@ import time
 import numpy as np
 import sounddevice as sd
 from faster_whisper import WhisperModel
-from faster_whisper.vad import get_vad_model
 
-from config import MIC_SOURCE
+from config import (
+    MIC_HIGHPASS_HZ,
+    MIC_SOURCE,
+    MIN_LEVEL_DBFS,
+    MIN_SNR_DB,
+    MIN_SPEECH_RATIO,
+    WHISPER_MODEL,
+    WHISPER_VOCAB,
+)
 from services import esp32_mic_receiver as esp32_mic
+from services.noise_filter import (
+    HighPass, NoiseFloor, StreamingVAD, judge, level_db
+)
 
 
 # "Hey" is the wake word. Whisper often mishears a lone, short "Hey"
-# as "Hi", "Hay" or "Hei", so those count too. "Piper" right after it
-# is optional and may be misheard as Viper/Pipa/Peiper etc. "Piper"
-# on its own (e.g. "A Piper.", where "Hey" got swallowed) also counts.
+# as "Hi", "Hay" or "Hei", so those count too. If the user still adds
+# "Piper" after it (or Whisper hears Viper/Pipa/Peiper), that name is
+# removed too, but "Piper" alone no longer wakes the robot.
 _NAME = r"(?:piper|pipa|piiper|peiper|viper|wiper)"
 _WAKE_WORD = re.compile(
-    rf"(?:\b(?:he+y+|ha+y+|hei|hi+)\b(?:[\s,.-]+{_NAME}\b)?"
-    rf"|\b(?:a\s+)?{_NAME}\b)[,.!?;:]*",
+    rf"\b(?:he+y+|ha+y+|hei|hi+)\b(?:[\s,.-]+{_NAME}\b)?[,.!?;:]*",
     flags=re.IGNORECASE,
 )
 
@@ -52,26 +61,72 @@ def extract_wake_word_command(text: str) -> str | None:
 @lru_cache(maxsize=1)
 def _load_model():
     return WhisperModel(
-        "base",
+        WHISPER_MODEL,
         device="cpu",
         compute_type="int8"
     )
 
 
+# Text Whisper tends to invent from noise or silence
+_PHANTOMS = {
+    "thank you", "thanks for watching", "thank you for watching",
+    "you", "bye", "so", "okay", "uh", "um", "hmm", "the end",
+    "please subscribe", "subscribe",
+}
+
+# Confidence of the last transcription (0-1), for printing and tests
+last_confidence = 0.0
+
+
 def transcribe_audio(audio):
-    segments, _ = _load_model().transcribe(
+    """
+    Speech to text. `audio` is a float32 array at 16 kHz or a file path.
+    Returns "" when nothing trustworthy was heard.
+    """
+    global last_confidence
+
+    segments, info = _load_model().transcribe(
         audio,
         language="en",
         beam_size=5,
         vad_filter=True,
+        # Our own detector already picked out the phrase; Whisper's second
+        # pass only has to drop silence, so let it keep soft speech
+        vad_parameters=dict(
+            threshold=0.3,
+            min_silence_duration_ms=1000,
+            speech_pad_ms=400,
+        ),
         # Nudge Whisper towards spelling the wake word correctly
-        hotwords="Hey Piper",
+        hotwords="Hey",
+        # Words Whisper should expect (names, medicines, Malaysian English)
+        initial_prompt=f"A person talking to Piper, a home companion robot. "
+                       f"Words: {WHISPER_VOCAB}.",
+        # Each phrase on its own: one misheard phrase can't spoil the next
+        condition_on_previous_text=False,
     )
 
-    return " ".join(
-        segment.text.strip()
-        for segment in segments
-    ).strip()
+    kept = []
+    confidences = []
+    for segment in segments:
+        # Whisper itself thinks this part is not speech
+        if segment.no_speech_prob > 0.6 and segment.avg_logprob < -1.0:
+            continue
+        # Same words repeated over and over: a known Whisper failure
+        if segment.compression_ratio > 2.4:
+            continue
+        kept.append(segment.text.strip())
+        confidences.append(float(np.exp(segment.avg_logprob)))
+
+    text = " ".join(kept).strip()
+    plain = re.sub(r"[^a-z' ]", "", text.lower()).strip()
+
+    if not plain or (plain in _PHANTOMS and info.duration < 2.0):
+        last_confidence = 0.0
+        return ""
+
+    last_confidence = float(np.mean(confidences))
+    return text
 
 
 SAMPLE_RATE = 16000
@@ -83,18 +138,40 @@ STREAM_GAP_TOLERANCE = 2.0    # ESP32 audio may stall this long (Wi-Fi
                               # hiccup) before the recording is cut off
 MAX_DURATION = 30.0           # hard cap on one utterance
 PRE_ROLL_SECONDS = 0.5        # keep audio just before speech starts
-START_PROB = 0.5              # speech probability needed to start
-CONTINUE_PROB = 0.3           # lower bar while already talking
+START_PROB = 0.4              # speech probability needed to start
+                              # (0.5 missed quiet or distant voices)
+CONTINUE_PROB = 0.25          # lower bar while already talking
 DEBUG_VAD = False             # print speech probabilities live
 
+# Noise handling (services/noise_filter.py); kept between listen() calls
+# so the room-noise estimate keeps improving
+_highpass = HighPass(MIC_HIGHPASS_HZ)
+_room = NoiseFloor(block_size=BLOCK_SIZE)
 
-def _speech_prob(prev_block, block):
+# Measurements of the last phrase, for mic_range_test.py
+last_stats = None
+
+
+_vad = None
+
+
+def _speech_prob(block):
     """
-    Speech probability (0-1) for `block`, using Silero VAD.
-    The previous block is passed in so the model has context.
+    Speech probability (0-1) for `block`, using Silero VAD. The model keeps
+    its memory between blocks (see StreamingVAD), so call _vad.reset()
+    whenever the audio stream is interrupted.
     """
-    probs = get_vad_model()(np.concatenate([prev_block, block]))
-    return float(probs[-1])
+    global _vad
+    if _vad is None:
+        _vad = StreamingVAD()
+    return _vad(block)
+
+
+def _reset_vad():
+    global _vad
+    if _vad is None:
+        _vad = StreamingVAD()
+    _vad.reset()
 
 
 def describe_mic():
@@ -151,16 +228,21 @@ def _open_mic():
             yield lambda: stream.read(BLOCK_SIZE)[0].flatten()
 
 
-def _record_utterance():
+def record_utterance(start_timeout=START_TIMEOUT):
     """
     Record from the microphone until the user stops talking.
 
     Uses a neural voice-activity detector (Silero, bundled with
     faster-whisper), so quiet word endings and soft syllables
     still count as speech, unlike a plain loudness threshold.
+    The audio is high-pass filtered first, and the room noise is
+    measured while nobody is talking.
 
-    Returns the audio as a 1-D float32 array, or None if
-    no speech started within START_TIMEOUT.
+    Returns (audio, stats): audio is a 1-D float32 array, or None if
+    no speech started within start_timeout. stats (or None) holds the
+    phrase's loudness, how far it is above the room noise, the share
+    that is speech, and whether it passed the noise check
+    ("accepted", "reason").
     """
     block_seconds = BLOCK_SIZE / SAMPLE_RATE
     pre_roll_blocks = int(PRE_ROLL_SECONDS / block_seconds)
@@ -169,12 +251,17 @@ def _record_utterance():
 
     pre_roll = deque(maxlen=pre_roll_blocks)
     recorded = []
+    probs = []                    # per recorded block, after the pre-roll
+    levels = []
+    noise_at_start = None
     speaking = False
     silent_blocks = 0
-    prev_block = np.zeros(BLOCK_SIZE, dtype="float32")
     gap_started = None            # when the audio stream last stalled
 
     with _open_mic() as read_block:
+        # The buffered audio was just flushed, so start the detector afresh
+        _reset_vad()
+
         # Wall-clock timeout, so it still works while the ESP32
         # is disconnected and no audio blocks are arriving
         start_time = time.monotonic()
@@ -193,13 +280,14 @@ def _record_utterance():
                         print("Microphone stream stopped mid-sentence.")
                         break
                     continue
-                if time.monotonic() - start_time >= START_TIMEOUT:
-                    return None
+                if time.monotonic() - start_time >= start_timeout:
+                    return None, None
                 continue
 
             gap_started = None
-            prob = _speech_prob(prev_block, block)
-            prev_block = block
+            block = _highpass(block)
+            level = level_db(block)
+            prob = _speech_prob(block)
 
             if DEBUG_VAD:
                 print(f"\rspeech prob: {prob:.2f}  ", end="", flush=True)
@@ -208,13 +296,21 @@ def _record_utterance():
                 pre_roll.append(block)
                 if prob >= START_PROB:
                     speaking = True
+                    noise_at_start = _room.dbfs
                     recorded.extend(pre_roll)
+                    probs.append(prob)
+                    levels.append(level)
                     print("Listening...")
-                elif time.monotonic() - start_time >= START_TIMEOUT:
-                    return None
+                else:
+                    if prob < CONTINUE_PROB:
+                        _room.add(level)          # nobody talking: room noise
+                    if time.monotonic() - start_time >= start_timeout:
+                        return None, None
                 continue
 
             recorded.append(block)
+            probs.append(prob)
+            levels.append(level)
 
             if prob >= CONTINUE_PROB:
                 silent_blocks = 0
@@ -230,13 +326,70 @@ def _record_utterance():
                 trim = silent_blocks - keep_tail
                 if trim > 0:
                     del recorded[-trim:]
+                    del probs[-trim:]
+                    del levels[-trim:]
                 break
 
             if len(recorded) >= max_blocks:
                 print("Max recording length reached.")
                 break
 
-    return np.concatenate(recorded)
+    if not speaking:
+        # The stream stopped before anyone spoke
+        return None, None
+
+    stats = judge(
+        levels, probs, noise_at_start,
+        # A block counts as speech at the same bar that keeps a recording
+        # going; START_PROB here made soft syllables count as noise
+        speech_prob=CONTINUE_PROB,
+        min_snr_db=MIN_SNR_DB,
+        min_speech_ratio=MIN_SPEECH_RATIO,
+        min_level_dbfs=MIN_LEVEL_DBFS,
+    )
+    stats["seconds"] = round(len(recorded) * block_seconds, 1)
+    return np.concatenate(recorded), stats
+
+
+def _record_utterance():
+    """Audio of the next phrase that passes the noise check, or None."""
+    global last_stats
+
+    audio, stats = record_utterance()
+    last_stats = stats
+
+    if audio is None:
+        return None
+
+    if not stats["accepted"]:
+        # The numbers, so the limits in config.py can be tuned from them
+        print(
+            f"Ignored sound: {stats['reason']}. "
+            f"[level {stats['level_dbfs']} dBFS, room {stats['noise_dbfs']} dBFS, "
+            f"{stats['snr_db']} dB above room, {stats['speech_ratio']:.0%} speech, "
+            f"{stats['seconds']} s]"
+        )
+        return None
+
+    return audio
+
+
+def measure_room_noise(seconds=5.0):
+    """
+    Listen for `seconds` while nobody talks and return the room noise
+    in dBFS (None if no audio arrived). Used by mic_range_test.py.
+    """
+    with _open_mic() as read_block:
+        _reset_vad()
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            block = read_block()
+            if block is None:
+                continue
+            block = _highpass(block)
+            if _speech_prob(block) < CONTINUE_PROB:
+                _room.add(level_db(block))
+    return _room.dbfs
 
 
 def listen():
@@ -249,5 +402,8 @@ def listen():
 
     print("Processing speech locally...")
     text = transcribe_audio(audio)
-    print("Recognized:", text or "No speech detected.")
+    if text:
+        print(f"Recognized: {text}  (confidence {last_confidence:.2f})")
+    else:
+        print("Recognized: No speech detected.")
     return text

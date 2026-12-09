@@ -45,6 +45,7 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <ESP_I2S.h>
+#include <freertos/stream_buffer.h>
 #include "secrets.h"   // WIFI_SSID, WIFI_PASS - not committed to git
 
 // ---- Settings: same Wi-Fi as the laptop
@@ -86,6 +87,13 @@ const uint16_t SPEAKER_PORT = 5002;
 #define MIC_DRAIN_MS     250    // mic audio to bin after the speaker stops
 #define MDNS_TIMEOUT     1500   // ms to wait for piper-server.local to answer
 
+// The mic is read by its own task into this buffer, and loop() sends it
+// on. A Wi-Fi send that stalls (common on a phone hotspot) or a slow
+// connect attempt then only delays the audio instead of losing it: the
+// INMP441's own DMA buffer holds well under 0.1 s and used to overflow,
+// cutting chunks out of every sentence.
+#define MIC_BUFFER_BYTES (SAMPLE_RATE * 2 * 2)   // 2 s of 16-bit audio
+
 I2SClass mic(I2S_NUM_0);
 I2SClass amp(I2S_NUM_1);
 
@@ -95,11 +103,15 @@ WiFiClient speakerClient;
 IPAddress serverIP;          // filled in by findServer()
 bool haveServerIP = false;
 
-int32_t raw[CHUNK];
-int16_t pcm[CHUNK];
+int32_t raw[CHUNK];          // mic task only
+int16_t pcm[CHUNK];          // mic task only
+uint8_t sendBuf[CHUNK * sizeof(int16_t)];
 int16_t playBuf[PLAY_CHUNK / sizeof(int16_t)];
 
-int32_t peak = 0;
+StreamBufferHandle_t micBuffer;
+volatile bool micPaused = false;     // true while a reply plays
+volatile int32_t peak = 0;
+volatile uint32_t droppedBytes = 0;  // audio lost because the buffer was full
 unsigned long lastReport = 0;
 unsigned long lastMicTry = 0;
 unsigned long lastSpeakerTry = 0;
@@ -161,13 +173,47 @@ static void findServer() {
                 SERVER_HOSTNAME, haveServerIP ? " - trying the last known IP." : ".");
 }
 
-// Read and bin microphone audio, e.g. whatever the mic picked up of
-// Piper's own voice while the speaker was playing.
-static void drainMic(uint32_t ms) {
-  unsigned long until = millis() + ms;
-  while (!reached(until)) {
-    mic.readBytes((char *)raw, sizeof(raw));
+// Runs forever on its own task: read the mic every 32 ms, no matter what
+// loop() is busy with, and queue the audio for sending.
+static void micTask(void *) {
+  for (;;) {
+    size_t bytesRead = mic.readBytes((char *)raw, sizeof(raw));
+    int n = bytesRead / sizeof(int32_t);
+    if (n == 0) {
+      continue;
+    }
+
+    // 24-bit mic samples -> 16-bit with some gain, clipped to the int16 range.
+    int32_t pk = peak;
+    for (int i = 0; i < n; i++) {
+      int32_t s = raw[i] >> GAIN_SHIFT;
+      if (s > 32767) s = 32767;
+      if (s < -32768) s = -32768;
+      pcm[i] = (int16_t)s;
+      int32_t a = (s < 0) ? -s : s;
+      if (a > pk) pk = a;
+    }
+    peak = pk;
+
+    // While a reply plays, the mic only hears Piper: don't queue it.
+    if (micPaused) {
+      continue;
+    }
+
+    // Whole blocks only, so a full buffer can't split a sample in half.
+    size_t bytes = n * sizeof(int16_t);
+    if (xStreamBufferSpacesAvailable(micBuffer) >= bytes) {
+      xStreamBufferSend(micBuffer, pcm, bytes, 0);
+    } else {
+      droppedBytes += bytes;
+    }
   }
+}
+
+// Throw away queued mic audio, e.g. what it heard of Piper's own voice.
+static void clearMic() {
+  xStreamBufferReset(micBuffer);
+  droppedBytes = 0;   // overflow while offline or paused isn't a real loss
 }
 
 // Fill `dst` with exactly `need` bytes. Returns false if the link dies
@@ -266,8 +312,6 @@ static void playClip() {
   }
 
   Serial.printf("[speaker] played %.2f s at %u Hz\n", samples / (float)rate, (unsigned)rate);
-
-  drainMic(MIC_DRAIN_MS);
 }
 
 static void ensureMicLink() {
@@ -296,7 +340,7 @@ static void ensureMicLink() {
   micClient.setNoDelay(true);
   Serial.println("connected, streaming.");
   digitalWrite(STATUS_LED, HIGH);
-  drainMic(MIC_DRAIN_MS);
+  clearMic();   // start from fresh audio, not what queued while offline
 }
 
 static void ensureSpeakerLink() {
@@ -320,26 +364,12 @@ static void ensureSpeakerLink() {
                 serverIP.toString().c_str(), SPEAKER_PORT);
 }
 
-static void streamMicBlock() {
-  // Blocks for about 32 ms, which is what paces this whole loop.
-  size_t bytesRead = mic.readBytes((char *)raw, sizeof(raw));
-  int n = bytesRead / sizeof(int32_t);
-  if (n == 0) {
-    return;
-  }
+// Send whatever the mic task has queued. Waits up to 40 ms for audio,
+// which is what paces this loop while streaming.
+static void streamMic() {
+  size_t got = xStreamBufferReceive(micBuffer, sendBuf, sizeof(sendBuf), pdMS_TO_TICKS(40));
 
-  // 24-bit mic samples -> 16-bit with some gain, clipped to the int16 range.
-  for (int i = 0; i < n; i++) {
-    int32_t s = raw[i] >> GAIN_SHIFT;
-    if (s > 32767) s = 32767;
-    if (s < -32768) s = -32768;
-    pcm[i] = (int16_t)s;
-    int32_t a = (s < 0) ? -s : s;
-    if (a > peak) peak = a;
-  }
-
-  size_t toSend = n * sizeof(int16_t);
-  if (micClient.write((const uint8_t *)pcm, toSend) != toSend) {
+  if (got > 0 && micClient.write(sendBuf, got) != got) {
     Serial.println("Mic send failed - reconnecting.");
     micClient.stop();
     digitalWrite(STATUS_LED, LOW);
@@ -348,7 +378,15 @@ static void streamMicBlock() {
 
   if (millis() - lastReport > 5000) {
     lastReport = millis();
-    Serial.printf("streaming, peak %d %%\n", (int)(100L * peak / 32768));
+    uint32_t lost = droppedBytes;
+    droppedBytes = 0;
+    Serial.printf("streaming, peak %d %%", (int)(100L * peak / 32768));
+    if (lost > 0) {
+      // Wi-Fi stalled for over 2 s: the buffer filled up and audio was lost.
+      Serial.printf(", LOST %.1f s of audio (Wi-Fi too slow)",
+                    lost / (float)(SAMPLE_RATE * sizeof(int16_t)));
+    }
+    Serial.println();
     peak = 0;
   }
 }
@@ -373,6 +411,14 @@ void setup() {
     Serial.println("Amplifier I2S begin FAILED - mic will still work.");
   }
 
+  micBuffer = xStreamBufferCreate(MIC_BUFFER_BYTES, 1);
+  if (micBuffer == NULL) {
+    Serial.println("Not enough memory for the mic buffer.");
+    while (true) delay(1000);
+  }
+  // Higher priority than loop(), so reading the mic always comes first.
+  xTaskCreatePinnedToCore(micTask, "mic", 4096, NULL, 5, NULL, 1);
+
   connectWiFi();
 }
 
@@ -387,14 +433,18 @@ void loop() {
   ensureMicLink();
   ensureSpeakerLink();
 
-  // A waiting reply wins: play it, and skip the mic for that round.
+  // A waiting reply wins: play it, with the mic paused meanwhile.
   if (speakerClient.connected() && speakerClient.available() > 0) {
+    micPaused = true;
     playClip();
+    delay(MIC_DRAIN_MS);   // let the room go quiet after the last word
+    clearMic();
+    micPaused = false;
     return;
   }
 
   if (micClient.connected()) {
-    streamMicBlock();
+    streamMic();
   } else {
     delay(20);   // nothing to do but wait out the reconnect cooldown
   }

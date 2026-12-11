@@ -25,15 +25,14 @@ from services.noise_filter import (
 )
 
 
-# Text wake word, used only when WAKE_ENGINE=text in .env (with
-# openwakeword, the wake-word model listens for WAKE_MODEL instead).
-# "Hey" is the wake word. Whisper often mishears a lone, short "Hey"
-# as "Hi", "Hay" or "Hei", so those count too. If the user still adds
-# "Piper" after it (or Whisper hears Viper/Pipa/Peiper), that name is
-# removed too, but "Piper" alone no longer wakes the robot.
-_NAME = r"(?:piper|pipa|piiper|peiper|viper|wiper)"
+# Text wake word "Hey Jarvis", used when WAKE_ENGINE=text in .env (with
+# openwakeword, the wake-word model listens for it instead). It is also
+# used to strip the phrase if Whisper writes it down. Whisper may hear
+# "Hey" as Hi/Hay/Hei and "Jarvis" as Jarvis/Jervis/Javis/Jarvi, so those
+# count too. "Hey" alone, or "Jarvis" alone, does not wake the robot.
+_NAME = r"(?:jarvis|jarvi|jervis|jarves|javis|jarbis|jarvas)"
 _WAKE_WORD = re.compile(
-    rf"\b(?:he+y+|ha+y+|hei|hi+)\b(?:[\s,.-]+{_NAME}\b)?[,.!?;:]*",
+    rf"\b(?:he+y+|ha+y+|hei|hi+)\b[\s,.-]+{_NAME}\b[,.!?;:]*",
     flags=re.IGNORECASE,
 )
 
@@ -46,16 +45,16 @@ def extract_wake_word_command(text: str) -> str | None:
 
     Returns None when the wake word is absent, otherwise the rest of
     the sentence with the wake word removed. The wake word may come
-    first ("Hey Piper, what's the time?"), last ("What's the time,
-    hey Piper?") or in the middle ("Um, hey, what's the time?") - the
+    first ("Hey Jarvis, what's the time?"), last ("What's the time,
+    hey Jarvis?") or in the middle ("Um, hey Jarvis, what's the time?") - the
     words on both sides of it are kept either way, so a question is
     never thrown away just because the wake word came late.
     """
     if _WAKE_WORD.search(text) is None:
         return None
 
-    # Cut every occurrence out, so "Hey, hey Piper, what's the time?"
-    # doesn't leave a stray "hey" at the front of the command
+    # Cut every occurrence out, so "Hey Jarvis, hey Jarvis, what's the time?"
+    # doesn't leave a stray "hey jarvis" at the front of the command
     command = _WAKE_WORD.sub(" ", text)
 
     return re.sub(r"\s+", " ", command).strip(_TRIM)
@@ -82,11 +81,11 @@ last_confidence = 0.0
 
 
 def _wake_hotword():
-    """The wake phrase Whisper should expect: "Hey Jarvis" etc., or "Hey"."""
+    """The wake phrase Whisper should expect, e.g. "Hey Jarvis"."""
     if WAKE_ENGINE == "openwakeword":
         from services.wake_word_service import wake_phrase
         return wake_phrase()
-    return "Hey"
+    return "Hey Jarvis"
 
 
 def transcribe_audio(audio):

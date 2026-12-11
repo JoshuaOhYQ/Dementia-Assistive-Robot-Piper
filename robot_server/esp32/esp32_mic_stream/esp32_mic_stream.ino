@@ -24,18 +24,18 @@
   1. Start  python test_chat.py  (or services/esp32_mic_receiver.py)
      from the robot_server folder. It announces itself on the network
      as piper-server.local (mDNS), so no IP needs to be typed in here.
-  2. Upload. If the robot can't join a Wi-Fi, it opens its own network
-     "PIPER-Setup" (password piper1234): join it with your phone and pick
-     your Wi-Fi on the page that opens (or go to 192.168.4.1). It is
-     remembered. Hold BOOT while pressing EN/RESET to change it later.
+  2. Upload. On first start the robot opens its own Wi-Fi "PIPER-Setup"
+     (no password): join it with your phone and pick your Wi-Fi on the
+     page that opens (or go to 192.168.4.1). It is remembered. Hold BOOT
+     while pressing EN/RESET to change it later.
   3. The blue LED (GPIO 2) is on while audio is streaming.
 
   If the network blocks mDNS (some campus networks do), the sketch uses
-  SERVER_IP_FALLBACK instead - the IP the server prints when it starts.
+  the laptop IP typed on the setup page (or SERVER_IP_FALLBACK below).
 
   Campus Wi-Fi (SunwayEdu-MainCampus) keeps devices from reaching each
   other, so the ESP32 and the laptop both join the phone hotspot
-  "Obsidian" instead (2.4 GHz). Its name and password are in secrets.h.
+  "Obsidian" instead (2.4 GHz). Pick it on the setup page.
 
   Wiring:
     INMP441     VDD -> 3V3   GND -> GND   L/R -> GND
@@ -52,24 +52,19 @@
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <freertos/stream_buffer.h>
-// secrets.h is optional now: Wi-Fi can be set on the setup page instead.
-// If it exists, its WIFI_SSID / WIFI_PASS are tried until the page saves another.
-#if __has_include("secrets.h")
-#include "secrets.h"
-#else
-#define WIFI_SSID ""
-#define WIFI_PASS ""
-#endif
+// Wi-Fi is set from a phone on the setup page (like the Instructables
+// project), not in the code. secrets.h is no longer used.
 
 // ---- Wi-Fi setup page ----
-// If the robot can't join a saved network, it makes its own Wi-Fi called
-// SETUP_AP_NAME. Join it with a phone, a page opens (or go to 192.168.4.1),
-// pick your Wi-Fi, type the password and press Save. It is remembered, so
-// changing networks no longer needs a re-upload.
-// To change networks on purpose: hold the BOOT button while pressing EN/RESET,
+// First start (nothing saved yet), or when the saved Wi-Fi can't be joined:
+// the robot makes its own open Wi-Fi called SETUP_AP_NAME. Join it with a
+// phone, a page opens (or go to 192.168.4.1), pick your Wi-Fi, type the
+// password and press Save. It is remembered, even after power-off.
+// To change networks later: hold the BOOT button while pressing EN/RESET,
 // keep holding for 2 s, and the setup page opens.
 const char *SETUP_AP_NAME = "PIPER-Setup";
-const char *SETUP_AP_PASS = "piper1234";        // at least 8 characters
+const char *SETUP_AP_PASS = "";                 // "" = open, like Instructables;
+                                                // or 8+ characters to lock it
 #define BOOT_BUTTON         0                   // the board's BOOT button
 #define WIFI_JOIN_MS        20000               // give up on a network after this
 #define SETUP_PAGE_MINUTES  5                   // then restart and try the saved Wi-Fi again
@@ -164,8 +159,8 @@ String wifiSsid, wifiPass, serverFallback;
 
 static void loadSettings() {
   prefs.begin("piper", true);
-  wifiSsid = prefs.getString("ssid", WIFI_SSID);         // secrets.h until set on the page
-  wifiPass = prefs.getString("pass", WIFI_PASS);
+  wifiSsid = prefs.getString("ssid", "");      // empty until set on the setup page
+  wifiPass = prefs.getString("pass", "");
   serverFallback = prefs.getString("server", SERVER_IP_FALLBACK);
   prefs.end();
 }
@@ -185,13 +180,13 @@ static String htmlEscape(const String &in) {
 // The robot's own Wi-Fi with a page for choosing the real network.
 // Never returns: it restarts after Save, or after SETUP_PAGE_MINUTES.
 static void runSetupPage() {
-  Serial.printf("\nWi-Fi setup: join \"%s\" (password %s), then open 192.168.4.1\n",
-                SETUP_AP_NAME, SETUP_AP_PASS);
+  Serial.printf("\nWi-Fi setup: on your phone join \"%s\"%s, then open 192.168.4.1\n",
+                SETUP_AP_NAME, SETUP_AP_PASS[0] ? " (password set in the sketch)" : " (no password)");
 
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP_STA);
   int found = WiFi.scanNetworks();            // list nearby networks for the page
-  WiFi.softAP(SETUP_AP_NAME, SETUP_AP_PASS);
+  WiFi.softAP(SETUP_AP_NAME, SETUP_AP_PASS[0] ? SETUP_AP_PASS : NULL);
 
   DNSServer dns;                              // sends every web address to this page,
   dns.start(53, "*", WiFi.softAPIP());        // so phones open it by themselves

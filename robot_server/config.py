@@ -67,7 +67,7 @@ WHISPER_VOCAB = os.getenv(
 
 # "openwakeword": a wake-word model listens for WAKE_MODEL before anything
 #                 is transcribed (faster, ignores the TV better)
-# "text":         Whisper transcribes everything and looks for "Hey"
+# "text":         Whisper transcribes everything and looks for "Hey Jarvis"
 WAKE_ENGINE = os.getenv("WAKE_ENGINE", "openwakeword").strip().lower()
 
 # Pre-trained phrase (hey_jarvis, hey_mycroft, alexa, hey_rhasspy) or the

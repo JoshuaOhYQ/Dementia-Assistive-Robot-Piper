@@ -19,18 +19,16 @@ if WAKE_ENGINE == "openwakeword":
     from services.wake_word_service import wake_phrase
     WAKE_PHRASE = wake_phrase()
 else:
-    WAKE_PHRASE = "Hey"
+    WAKE_PHRASE = "Hey Jarvis"
 
 
 def strip_wake_phrase(text):
-    """Remove the wake phrase if Whisper also wrote it down
-    ("Hey Jarvis, what time is it?" -> "what time is it?")."""
-    words = [w for w in WAKE_PHRASE.lower().split()]
-    tokens = text.split()
-    i = 0
-    while i < len(tokens) and tokens[i].lower().strip(",.!?;:") in words:
-        i += 1
-    return " ".join(tokens[i:]).strip(" ,.!?;:-") if i else text
+    """Remove the wake phrase if Whisper also wrote it down, including
+    misspellings ("Hey Jervis, what time is it?" -> "what time is it")."""
+    if not text:
+        return text
+    command = extract_wake_word_command(text)
+    return text if command is None else command
 
 
 def stream_response(user_message):

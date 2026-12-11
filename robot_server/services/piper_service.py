@@ -15,9 +15,12 @@ from services import esp32_speaker_service
 # Piper Configuration
 # ==========================
 
-VOICE_MODEL = "models/en_US-hfc_female-medium.onnx"
+# Paths are relative to robot_server/, so scripts work from any folder.
+SERVER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-OUTPUT_FILE = "response.wav"
+VOICE_MODEL = os.path.join(SERVER_DIR, "models", "en_US-hfc_female-medium.onnx")
+
+OUTPUT_FILE = os.path.join(SERVER_DIR, "response.wav")
 
 
 # ==========================

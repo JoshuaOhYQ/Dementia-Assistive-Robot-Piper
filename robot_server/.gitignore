@@ -19,3 +19,6 @@ response.wav
 .idea/
 Thumbs.db
 desktop.ini
+
+# PIPER run logs (start_piper.bat)
+logs/

@@ -21,10 +21,13 @@
   server throws away anything buffered before it listens again, and the
   mic receiver tolerates a long gap (45 s) before calling the link dead.
 
-  1. Start  python run_piper.py  (or services/esp32_mic_receiver.py)
+  1. Start  python test_chat.py  (or services/esp32_mic_receiver.py)
      from the robot_server folder. It announces itself on the network
      as piper-server.local (mDNS), so no IP needs to be typed in here.
-  2. Set your Wi-Fi in secrets.h, upload.
+  2. Upload. If the robot can't join a Wi-Fi, it opens its own network
+     "PIPER-Setup" (password piper1234): join it with your phone and pick
+     your Wi-Fi on the page that opens (or go to 192.168.4.1). It is
+     remembered. Hold BOOT while pressing EN/RESET to change it later.
   3. The blue LED (GPIO 2) is on while audio is streaming.
 
   If the network blocks mDNS (some campus networks do), the sketch uses
@@ -45,8 +48,31 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <ESP_I2S.h>
+#include <Preferences.h>
+#include <WebServer.h>
+#include <DNSServer.h>
 #include <freertos/stream_buffer.h>
-#include "secrets.h"   // WIFI_SSID, WIFI_PASS - not committed to git
+// secrets.h is optional now: Wi-Fi can be set on the setup page instead.
+// If it exists, its WIFI_SSID / WIFI_PASS are tried until the page saves another.
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#define WIFI_SSID ""
+#define WIFI_PASS ""
+#endif
+
+// ---- Wi-Fi setup page ----
+// If the robot can't join a saved network, it makes its own Wi-Fi called
+// SETUP_AP_NAME. Join it with a phone, a page opens (or go to 192.168.4.1),
+// pick your Wi-Fi, type the password and press Save. It is remembered, so
+// changing networks no longer needs a re-upload.
+// To change networks on purpose: hold the BOOT button while pressing EN/RESET,
+// keep holding for 2 s, and the setup page opens.
+const char *SETUP_AP_NAME = "PIPER-Setup";
+const char *SETUP_AP_PASS = "piper1234";        // at least 8 characters
+#define BOOT_BUTTON         0                   // the board's BOOT button
+#define WIFI_JOIN_MS        20000               // give up on a network after this
+#define SETUP_PAGE_MINUTES  5                   // then restart and try the saved Wi-Fi again
 
 // ---- Settings: same Wi-Fi as the laptop
 const char *SERVER_HOSTNAME = "piper-server";   // = MDNS_HOSTNAME in config.py, no ".local"
@@ -133,21 +159,137 @@ static uint32_t le32(const uint8_t *b) {
   return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
 }
 
+Preferences prefs;
+String wifiSsid, wifiPass, serverFallback;
+
+static void loadSettings() {
+  prefs.begin("piper", true);
+  wifiSsid = prefs.getString("ssid", WIFI_SSID);         // secrets.h until set on the page
+  wifiPass = prefs.getString("pass", WIFI_PASS);
+  serverFallback = prefs.getString("server", SERVER_IP_FALLBACK);
+  prefs.end();
+}
+
+static String htmlEscape(const String &in) {
+  String out;
+  for (char c : in) {
+    if (c == '<') out += "&lt;";
+    else if (c == '>') out += "&gt;";
+    else if (c == '&') out += "&amp;";
+    else if (c == '"') out += "&quot;";
+    else out += c;
+  }
+  return out;
+}
+
+// The robot's own Wi-Fi with a page for choosing the real network.
+// Never returns: it restarts after Save, or after SETUP_PAGE_MINUTES.
+static void runSetupPage() {
+  Serial.printf("\nWi-Fi setup: join \"%s\" (password %s), then open 192.168.4.1\n",
+                SETUP_AP_NAME, SETUP_AP_PASS);
+
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_AP_STA);
+  int found = WiFi.scanNetworks();            // list nearby networks for the page
+  WiFi.softAP(SETUP_AP_NAME, SETUP_AP_PASS);
+
+  DNSServer dns;                              // sends every web address to this page,
+  dns.start(53, "*", WiFi.softAPIP());        // so phones open it by themselves
+  WebServer web(80);
+
+  web.on("/save", HTTP_POST, [&]() {
+    String ssid = web.arg("ssid");
+    if (ssid.length() == 0) ssid = web.arg("ssid_typed");
+    ssid.trim();
+    if (ssid.length() == 0) {
+      web.send(400, "text/html", "<p>Pick or type a Wi-Fi name. <a href='/'>Back</a></p>");
+      return;
+    }
+    prefs.begin("piper", false);
+    prefs.putString("ssid", ssid);
+    prefs.putString("pass", web.arg("pass"));
+    String server = web.arg("server");
+    server.trim();
+    prefs.putString("server", server.length() ? server : String(SERVER_IP_FALLBACK));
+    prefs.end();
+    web.send(200, "text/html",
+             "<meta name=viewport content='width=device-width'>"
+             "<h2>Saved</h2><p>PIPER is restarting and joining <b>" + htmlEscape(ssid) +
+             "</b>. You can leave this network now.</p>");
+    Serial.printf("Saved Wi-Fi \"%s\" - restarting.\n", ssid.c_str());
+    delay(1500);
+    ESP.restart();
+  });
+
+  web.onNotFound([&]() {
+    String page =
+        "<meta name=viewport content='width=device-width'>"
+        "<style>body{font-family:sans-serif;max-width:420px;margin:auto;padding:16px}"
+        "input,select,button{width:100%;padding:10px;margin:6px 0;font-size:16px}</style>"
+        "<h2>PIPER Wi-Fi setup</h2><form method=post action=/save>"
+        "<label>Wi-Fi network</label><select name=ssid><option value=''>(type it below)</option>";
+    for (int i = 0; i < found; i++) {
+      String n = htmlEscape(WiFi.SSID(i));
+      page += "<option" + String(WiFi.SSID(i) == wifiSsid ? " selected" : "") + ">" + n + "</option>";
+    }
+    page +=
+        "</select><input name=ssid_typed placeholder='or type the name (hidden networks)'>"
+        "<label>Password</label><input name=pass type=password>"
+        "<label>Laptop IP (optional, only if PIPER can't find the laptop)</label>"
+        "<input name=server value='" + htmlEscape(serverFallback) + "'>"
+        "<button>Save</button></form>"
+        "<p style='color:#666'>Use a 2.4 GHz network. The laptop must be on the same Wi-Fi.</p>";
+    web.send(200, "text/html", page);
+  });
+  web.begin();
+
+  unsigned long until = millis() + SETUP_PAGE_MINUTES * 60000UL;
+  while (millis() < until) {
+    dns.processNextRequest();
+    web.handleClient();
+    digitalWrite(STATUS_LED, (millis() / 250) % 2);   // fast blink = setup mode
+    delay(2);
+  }
+  Serial.println("Setup page timed out - restarting to try the saved Wi-Fi again.");
+  ESP.restart();
+}
+
+static bool bootButtonHeld() {
+  pinMode(BOOT_BUTTON, INPUT_PULLUP);
+  unsigned long start = millis();
+  while (digitalRead(BOOT_BUTTON) == LOW) {
+    if (millis() - start > 2000) return true;
+    delay(10);
+  }
+  return false;
+}
+
 void connectWiFi() {
-  Serial.printf("Joining Wi-Fi \"%s\"", WIFI_SSID);
+  if (wifiSsid.length() == 0) {
+    Serial.println("No Wi-Fi saved yet.");
+    runSetupPage();                           // does not return
+  }
+  Serial.printf("Joining Wi-Fi \"%s\"", wifiSsid.c_str());
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // no power saving: steadier audio
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+  unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED) {
+    if (millis() - start > WIFI_JOIN_MS) {
+      Serial.println("\nCould not join that Wi-Fi.");
+      runSetupPage();                         // does not return
+    }
+    digitalWrite(STATUS_LED, (millis() / 1000) % 2);  // slow blink = joining
     delay(500);
     Serial.print(".");
   }
+  digitalWrite(STATUS_LED, LOW);
   Serial.printf("\nWi-Fi connected, ESP32 IP %s\n", WiFi.localIP().toString().c_str());
 
   // mDNS has to be running on the ESP32 before it can look names up.
   MDNS.end();
   if (!MDNS.begin(ESP32_HOSTNAME)) {
-    Serial.println("mDNS failed to start - will use SERVER_IP_FALLBACK.");
+    Serial.println("mDNS failed to start - will use the laptop IP fallback.");
   }
 }
 
@@ -166,7 +308,7 @@ static void findServer() {
   }
 
   // Lookup failed: keep the last address that worked, else the fallback.
-  if (!haveServerIP && SERVER_IP_FALLBACK[0] != '\0' && serverIP.fromString(SERVER_IP_FALLBACK)) {
+  if (!haveServerIP && serverFallback.length() && serverIP.fromString(serverFallback.c_str())) {
     haveServerIP = true;
   }
   Serial.printf("%s.local did not answer (server not running, or the network blocks mDNS)%s\n",
@@ -333,7 +475,7 @@ static void ensureMicLink() {
   Serial.printf("Connecting mic to %s:%u ... ", serverIP.toString().c_str(), MIC_PORT);
 
   if (!micClient.connect(serverIP, MIC_PORT, CONNECT_TIMEOUT)) {
-    Serial.println("failed. Is the robot server (python run_piper.py) running?");
+    Serial.println("failed. Is the robot server (python test_chat.py) running?");
     return;
   }
 
@@ -419,6 +561,10 @@ void setup() {
   // Higher priority than loop(), so reading the mic always comes first.
   xTaskCreatePinnedToCore(micTask, "mic", 4096, NULL, 5, NULL, 1);
 
+  loadSettings();
+  if (bootButtonHeld()) {
+    runSetupPage();                           // BOOT held at start-up: change Wi-Fi
+  }
   connectWiFi();
 }
 

@@ -22,7 +22,7 @@ os.environ["SPEAKER_SOURCE"] = "local"
 from playsound3 import playsound            # noqa: E402
 from services import piper_service as ps     # noqa: E402
 
-DEFAULT_FILE = "test_piper_say.wav"
+DEFAULT_FILE = os.path.join(ps.SERVER_DIR, "test_piper_say.wav")
 
 
 def say(text, filename):

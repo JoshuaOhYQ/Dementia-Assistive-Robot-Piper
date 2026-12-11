@@ -1,10 +1,11 @@
-Flask
+﻿Flask
 google-genai
 python-dotenv
 requests
 piper-tts
 playsound3
 faster-whisper
+av<16  # av 19 breaks faster-whisper 1.2.1 (metadata_errors); 15.1 works
 sounddevice
 scipy
 zeroconf

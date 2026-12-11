@@ -6,7 +6,7 @@ from google import genai
 from config import GEMINI_API_KEY, GEMINI_MODEL
 from services.time_service import get_current_time, get_current_date
 from services.weather_service import get_weather
-from services import memory_service, notes_service
+from services import memory_service
 
 
 # ==============================
@@ -15,7 +15,7 @@ from services import memory_service, notes_service
 
 client = None
 chat = None
-_notes_seen = 0
+_memory_seen = None   # memory_service.stamp() when the chat was made
 _last_used = 0.0      # a new chat (with fresh memory) starts after 10 min of quiet
 
 
@@ -62,7 +62,7 @@ def _get_chat():
     conversation begins with the latest caregiver facts from the memory
     database instead of an old chat history.
     """
-    global client, chat, _last_used, _notes_seen
+    global client, chat, _last_used, _memory_seen
 
     if not GEMINI_API_KEY:
         return None
@@ -74,9 +74,10 @@ def _get_chat():
     now = time.monotonic()
     if chat is not None and now - _last_used > memory_service.SESSION_GAP_S:
         chat = None
-    if _notes_seen != notes_service.version:     # a note was saved: reload memory
+    stamp = memory_service.stamp()
+    if stamp != _memory_seen:                    # a note or the schedule changed: reload memory
         chat = None
-        _notes_seen = notes_service.version
+        _memory_seen = stamp
     _last_used = now
 
     if chat is None:
@@ -213,20 +214,26 @@ def stream_gemini(user_message):
     Yield the reply in pieces. Never raises: if something fails (Gemini
     overloaded, no internet, database locked...), Piper says sorry instead.
     A failed memory lookup is NOT passed on to Gemini, which would guess.
+
+    Every exchange is saved to the memory database here, once, with exactly
+    what Piper said, including the sorry lines when something failed.
     """
     global chat
-    started = False
+    said, detail = [], {}
     try:
-        for piece in _stream_reply(user_message):
-            started = True
+        for piece in _stream_reply(user_message, detail):
+            said.append(piece)
             yield piece
     except Exception as e:                        # noqa: BLE001
         _report(e)
         chat = None                               # start clean next time
-        yield SORRY_CUT_OFF if started else SORRY
+        said.append(SORRY_CUT_OFF if said else SORRY)
+        yield said[-1]
+    finally:
+        memory_service.remember(user_message, clean_reply("".join(said)), detail)
 
 
-def _stream_reply(user_message):
+def _stream_reply(user_message, detail):
     """
     Yield the reply in pieces as Gemini produces them, so the caller can
     start speaking the first sentence before the rest has been written.
@@ -241,15 +248,14 @@ def _stream_reply(user_message):
     # my medicine" go to the SQL memory database, never to Gemini.
     from_diary = memory_service.diary_reply(user_message)
     if from_diary:
-        reply, detail = from_diary
-        memory_service.remember(user_message, reply, detail)
+        reply, found = from_diary
+        detail.update(found)
         yield reply
         return
 
     local_reply = check_local_command(user_message)
 
     if local_reply:
-        memory_service.remember(user_message, local_reply)
         yield local_reply
         return
 
@@ -284,51 +290,7 @@ def _stream_reply(user_message):
     if not pieces:
         raise RuntimeError("Gemini sent an empty reply")
 
-    # Saved once the whole reply has been spoken
-    memory_service.remember(user_message, clean_reply("".join(pieces)))
-
 
 def ask_gemini(user_message):
     """The whole reply at once. Never raises (see stream_gemini)."""
-    global chat
-    try:
-        return _ask(user_message)
-    except Exception as e:                        # noqa: BLE001
-        _report(e)
-        chat = None
-        return SORRY
-
-
-def _ask(user_message):
-    from_diary = memory_service.diary_reply(user_message)
-    if from_diary:
-        reply, detail = from_diary
-        memory_service.remember(user_message, reply, detail)
-        return reply
-
-    # Handle simple requests locally
-
-    local_reply = check_local_command(
-        user_message
-    )
-
-    if local_reply:
-        memory_service.remember(user_message, local_reply)
-        return local_reply
-
-    active_chat = _get_chat()
-    if active_chat is None:
-        return "Gemini is not configured. Set GEMINI_API_KEY to enable AI replies."
-
-    # Send only user message
-    # No huge prompt rebuilding
-
-    response = active_chat.send_message(
-        user_message
-    )
-
-    reply = clean_reply(
-        response.text
-    )
-    memory_service.remember(user_message, reply)
-    return reply
+    return clean_reply("".join(stream_gemini(user_message)))

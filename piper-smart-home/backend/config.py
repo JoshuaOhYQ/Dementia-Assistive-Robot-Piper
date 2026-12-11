@@ -99,4 +99,4 @@ DB_PATH = os.getenv("PIPER_DB", "piper_diary.db")
 # ---------------------------------------------------------------------------
 MEMORY_SESSION_GAP_S = 600     # 10 min of quiet ends a conversation
 MEMORY_CONTEXT_TURNS = 6       # lines of the current conversation put in the prompt
-MEMORY_KEEP_DAYS = 30          # conversation older than this is deleted at start-up
+MEMORY_KEEP_DAYS = 0           # 0 = keep all conversation; e.g. 30 = delete lines older than 30 days

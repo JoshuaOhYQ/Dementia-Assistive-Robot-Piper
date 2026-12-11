@@ -29,3 +29,6 @@ memory_data/
 # Voice recordings from the mic tests (private)
 range_test/
 my_voice/
+
+# Firebase service-account key (full access to the caregiver data)
+firebase-key.json

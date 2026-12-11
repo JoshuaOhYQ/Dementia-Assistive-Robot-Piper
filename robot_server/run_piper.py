@@ -8,7 +8,7 @@ from services.piper_service import (
     split_sentences,
     wait_until_done,
 )
-from config import WAKE_ENGINE
+from config import CAREGIVER_PAGE, WAKE_ENGINE
 from services.whisper_service import (
     describe_mic,
     extract_wake_word_command,
@@ -214,6 +214,18 @@ try:
     print(f"Microphone: {describe_mic()}")
     print(f"Speaker   : {describe_speaker()}")
     print(f"Memory    : {describe_memory()}")
+    try:
+        from services import cloud_sync, memory_service
+        if memory_service.available():
+            print(f"Cloud     : {cloud_sync.start(memory_service.memory)}")
+    except Exception as e:                        # the website must never stop PIPER
+        print(f"Cloud     : off ({e})")
+    if CAREGIVER_PAGE:
+        try:
+            from caregiver_page import start_in_background
+            print(f"Caregiver : {start_in_background()}")
+        except Exception as e:                    # the page must never stop PIPER
+            print(f"Caregiver : not started ({e})")
     print(f'Wake word: "{WAKE_PHRASE}" ({WAKE_ENGINE})')
     print(f'Say "{WAKE_PHRASE}" to start a conversation.')
     warm_up()

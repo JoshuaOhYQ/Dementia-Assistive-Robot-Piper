@@ -1,0 +1,59 @@
+rules_version = '2';
+
+// Who can see and change PIPER's caregiver data.
+//  - Only Google accounts on the family list (members/<email>) get in.
+//  - The very first person to sign in becomes the owner; only the owner can
+//    add or remove family members.
+//  - PIPER's laptop uses a service-account key, which these rules do not limit.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true
+          && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function me() { return request.auth.token.email.lower(); }
+    function memberDoc() { return /databases/$(database)/documents/members/$(me()); }
+    function isMember() { return signedIn() && exists(memberDoc()); }
+    function isOwner() { return isMember() && get(memberDoc()).data.role == 'owner'; }
+
+    function validItem(d) {
+      return d.keys().hasOnly(['kind', 'name', 'times', 'days', 'date', 'dose', 'instructions', 'updated', 'updatedBy'])
+          && d.kind in ['medicine', 'activity']
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+          && d.times is list && d.times.size() > 0 && d.times.size() <= 12
+          && d.days is string && d.days.size() <= 40
+          && (d.date == null || (d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+          && d.dose is string && d.dose.size() <= 80
+          && d.instructions is string && d.instructions.size() <= 120
+          && d.updated == request.time;
+    }
+    function validNote(d) {
+      return d.keys().hasOnly(['text', 'kind', 'ts', 'source', 'by', 'updated'])
+          && d.text is string && d.text.size() > 0 && d.text.size() <= 300
+          && d.kind in ['medicine', 'note'];
+    }
+
+    match /schedule/{id} {
+      allow read, delete: if isMember();
+      allow create, update: if isMember() && validItem(request.resource.data);
+    }
+    match /notes/{id} {
+      allow read, delete: if isMember();
+      allow create: if isMember() && validNote(request.resource.data);
+    }
+    match /members/{email} {
+      allow read: if isMember();
+      allow write: if isOwner() && email != me();          // the owner cannot remove themself
+      // First sign-in ever: that person makes themself the owner (with config/owner below)
+      allow create: if signedIn() && email == me() && request.resource.data.role == 'owner'
+                    && !exists(/databases/$(database)/documents/config/owner)
+                    && getAfter(/databases/$(database)/documents/config/owner).data.email == me();
+    }
+    match /config/owner {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.email == me()
+                    && getAfter(memberDoc()).data.role == 'owner';
+    }
+  }
+}

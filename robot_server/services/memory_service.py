@@ -1,46 +1,58 @@
 """Connects the voice chat to PIPER's SQL memory database.
 
-The database code is NOT copied here. It is loaded from the GitHub repo
-(Dementia-Assistive-Robot-Piper/piper-smart-home/backend), so the voice chat,
-main.py and server.py all read and write the same file: piper_diary.db.
+Everything PIPER remembers is in ONE file: piper_diary.db in
+piper-smart-home/backend. The database code is not copied here; it is loaded
+from that folder, so the voice chat, main.py and server.py share it.
+
+  events        what happened: medicine taken, lights, stove        (diary.py)
+  conversation  every sentence the user said and every reply PIPER gave
+  notes         "remember that ..." and things the user said about themselves
+                (a newer note on the same subject replaces the older one)
+  schedule      medicines and activities, set by a caregiver on the caregiver
+                page (caregiver_page.py); saving an item again replaces it
+  facts         things a caregiver added with memory_admin.py
 
 What the voice chat gets from it:
 
   1. Questions about the past are answered from the diary, never by Gemini:
        "did I take my medicine today?"  -> "Yes, you took it at 08:15 ..."
-       "did I leave the stove on?"      -> what the diary recorded
   2. "I have taken my medicine" is written in the diary with the time.
      Unsure sentences ("I think I took it", "did I take it?") are NOT written.
-  3. Every exchange is saved (conversation table), so a caregiver can read
-     today's conversation and repeated questions with memory_admin.py.
-  4. Gemini is given the caregiver's facts and, after a restart, the last few
-     lines of the conversation, so it carries on instead of starting over.
+  3. Every exchange is saved, including when Gemini fails and PIPER only
+     says sorry. Nothing is deleted unless MEMORY_KEEP_DAYS is set in the
+     backend's config.py.
+  4. Whenever a new Gemini chat starts (program restart, 10 minutes of quiet,
+     a new note, an error), Gemini is given the notes, the caregiver facts and
+     ALL the saved conversation that fits in MEMORY_PROMPT_CHARS, newest kept.
+     So a reset never makes PIPER forget what was said. A change on the
+     caregiver page also starts a new chat, so Gemini sees it straight away.
 
-If the repo folder can't be found, this prints one warning and the robot
-works exactly as before, without memory.
+If the database can't be loaded, this prints one warning and the robot works
+as before, without memory.
 """
 from __future__ import annotations
 
 import importlib.util
 import re
+import sqlite3
 import sys
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
-from config import PIPER_BACKEND_DIR
+from config import MEMORY_PROMPT_CHARS, PIPER_BACKEND_DIR
 from services import notes_service
 
 _lock = threading.Lock()
 _loaded = False
 _error = ""
 diary = None          # backend Diary (events table)
-memory = None         # backend Memory (conversation + facts tables)
+memory = None         # backend Memory (conversation, notes, facts tables)
 _diary_query = None
 _clock = None
+spoken_time = None    # backend memory.spoken_time: '20:30' -> '8:30 PM'
 SESSION_GAP_S = 600
-PROMPT_TURNS = 20     # lines of past conversation given to Gemini
 
 
 def _load_backend():
@@ -51,7 +63,7 @@ def _load_backend():
     keep seeing its own, so the backend config is swapped in only while those
     modules are imported.
     """
-    global _loaded, _error, diary, memory, _diary_query, _clock, SESSION_GAP_S
+    global _loaded, _error, diary, memory, _diary_query, _clock, SESSION_GAP_S, spoken_time
     with _lock:
         if _loaded:
             return memory is not None
@@ -77,9 +89,10 @@ def _load_backend():
 
             diary = diary_module.Diary()
             memory = memory_module.Memory.for_diary(diary)
-            memory.forget_older_than()            # privacy: same 30-day limit as the backend
+            memory.forget_older_than()            # does nothing unless MEMORY_KEEP_DAYS is set
             _diary_query, _clock = query_module, diary_module.clock
             SESSION_GAP_S = memory_module.SESSION_GAP_S
+            spoken_time = memory_module.spoken_time
             print(f"[memory] ON: {diary.path}")
             return True
         except Exception as e:                    # noqa: BLE001
@@ -99,14 +112,25 @@ def available() -> bool:
     return _load_backend()
 
 
+def stamp():
+    """Changes when notes, facts or the schedule change (see gemini_service)."""
+    try:
+        return memory.stamp() if available() else None
+    except sqlite3.Error:
+        return None
+
+
 def describe_memory() -> str:
     if available():
-        return f"on ({diary.path})"
+        with memory._lock:
+            lines = memory._conn.execute("SELECT COUNT(*) FROM conversation").fetchone()[0]
+        return (f"on ({diary.path}, {lines} lines of conversation, {len(memory.notes())} "
+                f"notes, {len(memory.schedule())} schedule items)")
     return f"off - {_error}"
 
 
 # ---------------------------------------------------------------------------
-# 1 + 2. Diary questions and "I have taken my medicine"
+# 1 + 2. Notes, diary questions and "I have taken my medicine"
 # ---------------------------------------------------------------------------
 
 _MED = r"(?:medicine|medication|medicines|pills?|tablets?|dose)"
@@ -154,7 +178,7 @@ def diary_reply(text: str) -> tuple[str, dict] | None:
 # ---------------------------------------------------------------------------
 
 def remember(user_text: str, reply: str, detail: dict | None = None) -> None:
-    if not available() or not user_text.strip():
+    if not available() or not (user_text or "").strip():
         return
     try:
         memory.record(user_text, {"speech": reply, **(detail or {})})
@@ -163,35 +187,40 @@ def remember(user_text: str, reply: str, detail: dict | None = None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4. What Gemini is told at the start of a conversation
+# 4. What Gemini is told whenever a new chat starts
 # ---------------------------------------------------------------------------
 
 def prompt_block() -> str:
-    """Extra system-prompt text: saved notes, caregiver facts, and the last lines
-    of this conversation (e.g. after a restart) or of earlier ones."""
+    """Extra system-prompt text: saved notes, caregiver facts, and all the saved
+    conversation that fits in MEMORY_PROMPT_CHARS (newest kept)."""
     lines = notes_service.prompt_lines()
     if not available():
         return "\n\nMemory:\n" + "\n".join(lines)
+
     facts = memory.facts()
     if facts:
         lines.append("What the family has told you about the user (true, use it warmly):")
         lines += [f"- {k.replace('_', ' ')}: {v}" for k, v in facts]
-    recent = memory.recent(turns=PROMPT_TURNS)
-    if recent:
-        lines.append("The conversation you were just having (carry on from it):")
-        for ts, speaker, said in recent:
+
+    history = memory.history(MEMORY_PROMPT_CHARS)
+    if history:
+        now_session = memory.current_session()
+        lines.append(
+            "Everything you and the user have said before, oldest first. Use it to "
+            "remember what they told you and to carry on naturally; mention older "
+            "things only when relevant. It is not a record of medicine or of "
+            "switches, which are checked separately.")
+        day = None
+        for ts, session, speaker, said in history:
+            when = datetime.fromtimestamp(ts)
+            label = ("Now (the conversation is still going on):" if session == now_session
+                     else when.strftime("%A %d %B %Y:"))
+            if label != day:
+                lines.append(label)
+                day = label
             who = "User" if speaker == "person" else "You"
-            lines.append(f"- {datetime.fromtimestamp(ts).strftime('%H:%M')} {who}: {said}")
-    else:
-        with memory._lock:
-            earlier = memory._conn.execute(
-                "SELECT ts, speaker, text FROM conversation ORDER BY id DESC LIMIT ?",
-                (PROMPT_TURNS,)).fetchall()
-        if earlier:
-            lines.append("Your earlier conversations (over now; mention only if relevant):")
-            for ts, speaker, said in reversed(earlier):
-                who = "User" if speaker == "person" else "You"
-                lines.append(f"- {datetime.fromtimestamp(ts).strftime('%d %b %H:%M')} {who}: {said}")
+            lines.append(f"- {when:%H:%M} {who}: {said}")
+
     lines.append(
         "Whether the user took medicine or switched something on or off is checked "
         "by the robot's own notes, never by you. If asked and you have no answer, "

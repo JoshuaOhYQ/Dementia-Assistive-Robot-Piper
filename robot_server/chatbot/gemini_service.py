@@ -67,7 +67,7 @@ def _get_chat():
         return None
 
     if client is None:
-        client = genai.Client(api_key=GEMINI_API_KEY)
+        client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
 
     now = time.monotonic()
     if chat is not None and now - _last_used > memory_service.SESSION_GAP_S:

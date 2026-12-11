@@ -21,7 +21,8 @@ MDNS_HOSTNAME = os.getenv("MDNS_HOSTNAME", "piper-server")
 # TCP port the ESP32 connects to (Flask already uses 5000)
 ESP32_MIC_PORT = int(os.getenv("ESP32_MIC_PORT", "5001"))
 
-# Speaker: "esp32" (MAX98357A amp on the robot) or "local" (PC speaker)
+# Speaker: "esp32" (MAX98357A amp on the robot), "local" (PC speaker), or
+# "both" (PC speaker as well, because a silent amp cannot be detected)
 SPEAKER_SOURCE = os.getenv("SPEAKER_SOURCE", "esp32").lower()
 
 # TCP port the ESP32 fetches speech audio from

@@ -108,7 +108,7 @@ def main():
     from google import genai
     from services import whisper_service as ws
 
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
     print(f"A: Whisper '{WHISPER_MODEL}'   B: Gemini '{GEMINI_MODEL}'   ({len(files)} files)\n")
     ws._load_model()
 

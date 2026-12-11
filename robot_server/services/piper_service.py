@@ -135,7 +135,7 @@ tts_queue = queue.Queue()
 
 # Open the speaker port straight away, so the ESP32 can connect while
 # Piper is still loading instead of only when the first reply is spoken
-if SPEAKER_SOURCE == "esp32":
+if SPEAKER_SOURCE in ("esp32", "both"):
     esp32_speaker_service.start()
 
 
@@ -144,6 +144,12 @@ def describe_speaker():
     if SPEAKER_SOURCE == "esp32":
         return (
             "ESP32 / MAX98357A over Wi-Fi, serving on "
+            f"{esp32_speaker_service.server_address()}"
+        )
+
+    if SPEAKER_SOURCE == "both":
+        return (
+            "this laptop's speaker + ESP32 over Wi-Fi, serving on "
             f"{esp32_speaker_service.server_address()}"
         )
 
@@ -157,6 +163,24 @@ def _play(filename):
     Returns only once the audio has actually finished, so the caller can
     start listening again without recording Piper's own voice.
     """
+    if SPEAKER_SOURCE == "both":
+        # The ESP32 reports "played" even if its amplifier is silent, so
+        # don't rely on it: always play here too, and wait for both.
+        robot = None
+        if esp32_speaker_service.is_connected():
+            robot = threading.Thread(
+                target=esp32_speaker_service.play_wav,
+                args=(filename,),
+                daemon=True,
+            )
+            robot.start()
+        try:
+            playsound(filename)
+        finally:
+            if robot is not None:
+                robot.join()
+        return
+
     if SPEAKER_SOURCE == "esp32":
         if esp32_speaker_service.play_wav(filename):
             return

@@ -22,3 +22,10 @@ desktop.ini
 
 # PIPER run logs (start_piper.bat)
 logs/
+
+# What PIPER remembers about people (private)
+memory_data/
+
+# Voice recordings from the mic tests (private)
+range_test/
+my_voice/

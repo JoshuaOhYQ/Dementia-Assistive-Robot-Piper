@@ -1,4 +1,5 @@
 import time
+import traceback
 from chatbot.gemini_service import clean_reply, stream_gemini
 from services.memory_service import describe_memory
 from services.piper_service import (
@@ -12,6 +13,7 @@ from services.whisper_service import (
     describe_mic,
     extract_wake_word_command,
     listen,
+    warm_up,
     wait_for_wake_word,
 )
 
@@ -110,12 +112,32 @@ def stream_response(user_message):
 # Seconds of silence before the wake word is required again
 WAKE_TIMEOUT = 60
 
-try:
-    print(f"Microphone: {describe_mic()}")
-    print(f"Speaker   : {describe_speaker()}")
-    print(f"Memory    : {describe_memory()}")
-    print(f'Wake word: "{WAKE_PHRASE}" ({WAKE_ENGINE})')
-    print(f'Say "{WAKE_PHRASE}" to start a conversation.')
+# Errors in a row (with no pause between) before giving up, so that
+# start_piper.bat restarts PIPER from scratch
+MAX_ERRORS = 5
+ERROR_WAIT = 3          # seconds before listening again after an error
+ERROR_RESET = 120       # running this long without an error clears the count
+
+
+def report_error(error):
+    """Log an error in full. "| " keeps the status window from calling it a crash."""
+    print(f"\n[PIPER ERROR] {type(error).__name__}: {error}")
+    for line in "".join(traceback.format_exception(error)).splitlines():
+        print(f"| {line}")
+
+
+def respond(user):
+    """Answer the user. One bad reply must not stop PIPER."""
+    try:
+        stream_response(user)
+    except Exception as e:
+        report_error(e)
+    # Don't record Piper's own voice as the next user turn
+    wait_until_done()
+
+
+def conversation():
+    """Listen and reply until the user says exit."""
     awake = False
     last_activity = 0.0
 
@@ -142,8 +164,7 @@ try:
             if user.strip().lower() in {"exit", "quit"}:
                 break
 
-            stream_response(user)
-            wait_until_done()
+            respond(user)
             last_activity = time.monotonic()
             continue
 
@@ -185,10 +206,31 @@ try:
                 continue
             user = command
 
-        stream_response(user)
-        # Don't record Piper's own voice as the next user turn
-        wait_until_done()
+        respond(user)
         last_activity = time.monotonic()
+
+
+try:
+    print(f"Microphone: {describe_mic()}")
+    print(f"Speaker   : {describe_speaker()}")
+    print(f"Memory    : {describe_memory()}")
+    print(f'Wake word: "{WAKE_PHRASE}" ({WAKE_ENGINE})')
+    print(f'Say "{WAKE_PHRASE}" to start a conversation.')
+    warm_up()
+
+    errors = 0
+    while True:
+        started = time.monotonic()
+        try:
+            conversation()
+            break                       # the user said exit
+        except Exception as e:
+            report_error(e)
+            errors = 1 if time.monotonic() - started > ERROR_RESET else errors + 1
+            if errors >= MAX_ERRORS:
+                print("Too many errors in a row - stopping.")
+                raise
+            time.sleep(ERROR_WAIT)
 
 except KeyboardInterrupt:
     print("\nVoice chat stopped.")

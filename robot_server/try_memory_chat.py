@@ -24,6 +24,7 @@ REAL = "--real" in sys.argv
 if not REAL:
     TMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     os.environ["PIPER_DB"] = str(Path(TMP.name) / "try_memory_chat.db")
+    os.environ["PIPER_NOTES_DB"] = str(Path(TMP.name) / "try_notes.db")
 
 from chatbot import gemini_service as gs  # noqa: E402
 from services import memory_service as ms  # noqa: E402

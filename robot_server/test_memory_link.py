@@ -14,6 +14,7 @@ from pathlib import Path
 
 TMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ["PIPER_DB"] = str(Path(TMP.name) / "memory_link_test.db")   # backend reads this
+os.environ["PIPER_NOTES_DB"] = str(Path(TMP.name) / "notes_test.db")
 
 import config  # noqa: E402  (this robot_server's config)
 from chatbot import gemini_service as gs  # noqa: E402

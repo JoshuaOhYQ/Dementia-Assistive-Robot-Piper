@@ -33,7 +33,8 @@ def get_weather():
         "&current=temperature_2m,weather_code"
     )
 
-    response = requests.get(url)
+    response = requests.get(url, timeout=5)
+    response.raise_for_status()
 
     data = response.json()
 

@@ -30,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 from config import PIPER_BACKEND_DIR
+from services import notes_service
 
 _lock = threading.Lock()
 _loaded = False
@@ -39,6 +40,7 @@ memory = None         # backend Memory (conversation + facts tables)
 _diary_query = None
 _clock = None
 SESSION_GAP_S = 600
+PROMPT_TURNS = 20     # lines of past conversation given to Gemini
 
 
 def _load_backend():
@@ -124,7 +126,11 @@ def took_medicine_statement(text: str) -> bool:
 
 
 def diary_reply(text: str) -> tuple[str, dict] | None:
-    """Answer from the diary, or log medicine taken. None = not a diary sentence."""
+    """Answer from the notes or diary, or log medicine taken. None = neither."""
+    noted = notes_service.reply_for(text)
+    if noted:
+        return noted, {}
+
     if not available():
         return None
 
@@ -161,23 +167,31 @@ def remember(user_text: str, reply: str, detail: dict | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 def prompt_block() -> str:
-    """Extra system-prompt text: caregiver facts, plus the last lines if the
-    conversation was going on less than 10 minutes ago (e.g. after a restart)."""
+    """Extra system-prompt text: saved notes, caregiver facts, and the last lines
+    of this conversation (e.g. after a restart) or of earlier ones."""
+    lines = notes_service.prompt_lines()
     if not available():
-        return ""
-    lines = []
+        return "\n\nMemory:\n" + "\n".join(lines)
     facts = memory.facts()
     if facts:
         lines.append("What the family has told you about the user (true, use it warmly):")
         lines += [f"- {k.replace('_', ' ')}: {v}" for k, v in facts]
-    recent = memory.recent()
+    recent = memory.recent(turns=PROMPT_TURNS)
     if recent:
         lines.append("The conversation you were just having (carry on from it):")
         for ts, speaker, said in recent:
             who = "User" if speaker == "person" else "You"
             lines.append(f"- {datetime.fromtimestamp(ts).strftime('%H:%M')} {who}: {said}")
-    if not lines:
-        return ""
+    else:
+        with memory._lock:
+            earlier = memory._conn.execute(
+                "SELECT ts, speaker, text FROM conversation ORDER BY id DESC LIMIT ?",
+                (PROMPT_TURNS,)).fetchall()
+        if earlier:
+            lines.append("Your earlier conversations (over now; mention only if relevant):")
+            for ts, speaker, said in reversed(earlier):
+                who = "User" if speaker == "person" else "You"
+                lines.append(f"- {datetime.fromtimestamp(ts).strftime('%d %b %H:%M')} {who}: {said}")
     lines.append(
         "Whether the user took medicine or switched something on or off is checked "
         "by the robot's own notes, never by you. If asked and you have no answer, "

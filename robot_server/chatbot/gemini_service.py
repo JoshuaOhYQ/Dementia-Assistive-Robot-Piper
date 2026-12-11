@@ -6,7 +6,7 @@ from google import genai
 from config import GEMINI_API_KEY, GEMINI_MODEL
 from services.time_service import get_current_time, get_current_date
 from services.weather_service import get_weather
-from services import memory_service
+from services import memory_service, notes_service
 
 
 # ==============================
@@ -15,6 +15,7 @@ from services import memory_service
 
 client = None
 chat = None
+_notes_seen = 0
 _last_used = 0.0      # a new chat (with fresh memory) starts after 10 min of quiet
 
 
@@ -61,17 +62,21 @@ def _get_chat():
     conversation begins with the latest caregiver facts from the memory
     database instead of an old chat history.
     """
-    global client, chat, _last_used
+    global client, chat, _last_used, _notes_seen
 
     if not GEMINI_API_KEY:
         return None
 
     if client is None:
-        client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
+        client = genai.Client(api_key=GEMINI_API_KEY, http_options={
+            "api_version": "v1beta", "timeout": 15000})    # ms
 
     now = time.monotonic()
     if chat is not None and now - _last_used > memory_service.SESSION_GAP_S:
         chat = None
+    if _notes_seen != notes_service.version:     # a note was saved: reload memory
+        chat = None
+        _notes_seen = notes_service.version
     _last_used = now
 
     if chat is None:
@@ -185,7 +190,43 @@ def check_local_command(message):
 # Main Gemini function
 # ==============================
 
+SORRY = "Sorry, I am having trouble thinking right now. Please ask me again in a moment."
+SORRY_CUT_OFF = " Sorry, I lost my train of thought. Please ask me again."
+RETRY_WAIT = 1.0      # seconds before trying Gemini a second time
+
+
+def _report(error):
+    """One line for the log; never starts with "Traceback" (= a crash)."""
+    detail = (str(error).splitlines() or [""])[0][:200]
+    print(f"\n[PIPER ERROR] {type(error).__name__}: {detail}", flush=True)
+
+
+def _worth_retrying(error):
+    """Retry overloads and dropped connections, not a bad key, a wrong model
+    name or a used-up limit (4xx): those fail the same way again."""
+    code = getattr(error, "code", None)
+    return not (isinstance(code, int) and 400 <= code < 500)
+
+
 def stream_gemini(user_message):
+    """
+    Yield the reply in pieces. Never raises: if something fails (Gemini
+    overloaded, no internet, database locked...), Piper says sorry instead.
+    A failed memory lookup is NOT passed on to Gemini, which would guess.
+    """
+    global chat
+    started = False
+    try:
+        for piece in _stream_reply(user_message):
+            started = True
+            yield piece
+    except Exception as e:                        # noqa: BLE001
+        _report(e)
+        chat = None                               # start clean next time
+        yield SORRY_CUT_OFF if started else SORRY
+
+
+def _stream_reply(user_message):
     """
     Yield the reply in pieces as Gemini produces them, so the caller can
     start speaking the first sentence before the rest has been written.
@@ -212,6 +253,7 @@ def stream_gemini(user_message):
         yield local_reply
         return
 
+    global chat
     active_chat = _get_chat()
 
     if active_chat is None:
@@ -222,16 +264,42 @@ def stream_gemini(user_message):
         return
 
     pieces = []
-    for chunk in active_chat.send_message_stream(user_message):
-        if chunk.text:
-            pieces.append(chunk.text)
-            yield chunk.text
+    for attempt in (1, 2):
+        try:
+            for chunk in active_chat.send_message_stream(user_message):
+                if chunk.text:
+                    pieces.append(chunk.text)
+                    yield chunk.text
+            break
+        except Exception as e:                    # noqa: BLE001
+            # Once Piper has started speaking, a retry would repeat itself
+            if pieces or attempt == 2 or not _worth_retrying(e):
+                raise
+            _report(e)
+            print("Trying Gemini again...")
+            time.sleep(RETRY_WAIT)
+            chat = None
+            active_chat = _get_chat()
+
+    if not pieces:
+        raise RuntimeError("Gemini sent an empty reply")
 
     # Saved once the whole reply has been spoken
     memory_service.remember(user_message, clean_reply("".join(pieces)))
 
 
 def ask_gemini(user_message):
+    """The whole reply at once. Never raises (see stream_gemini)."""
+    global chat
+    try:
+        return _ask(user_message)
+    except Exception as e:                        # noqa: BLE001
+        _report(e)
+        chat = None
+        return SORRY
+
+
+def _ask(user_message):
     from_diary = memory_service.diary_reply(user_message)
     if from_diary:
         reply, detail = from_diary

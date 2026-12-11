@@ -11,6 +11,13 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
 # accurate but slower on the CPU.
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base.en")
 
+# Speech to text: "gemini" (more accurate; sends each phrase's audio to Google,
+# with Whisper as the backup) or "whisper" (audio stays on this laptop)
+STT_ENGINE = os.getenv("STT_ENGINE", "gemini").strip().lower()
+
+# Seconds to wait for Gemini before using Whisper's text instead
+GEMINI_STT_TIMEOUT = float(os.getenv("GEMINI_STT_TIMEOUT", "3"))
+
 # Microphone: "esp32" (INMP441 over Wi-Fi/TCP) or "local" (PC mic)
 MIC_SOURCE = os.getenv("MIC_SOURCE", "esp32").lower()
 

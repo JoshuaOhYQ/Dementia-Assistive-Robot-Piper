@@ -7,7 +7,7 @@ It uses exactly the same listening code as run_piper.py
 
     python mic_range_test.py --condition "quiet bedroom"
     python mic_range_test.py --condition "fan on"
-    python mic_range_test.py --condition "TV on" --distances 1,2,3 --repeats 3
+    python mic_range_test.py --condition "TV on"
 
 Close run_piper.py first (only one program can receive the ESP32 audio).
 

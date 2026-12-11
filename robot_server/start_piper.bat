@@ -24,9 +24,10 @@ set "LOG=logs\piper_%TODAY%.log"
 echo.>> "%LOG%"
 echo ===== PIPER starting %date% %time% using %PY% =====>> "%LOG%"
 
-rem -u: write each line to the log straight away
-"%PY%" -u run_piper.py >> "%LOG%" 2>&1
+rem Shows the status in this window and writes everything to the log
+"%PY%" -u piper_status.py "%LOG%"
 
 echo ===== PIPER stopped (exit code %errorlevel%) %date% %time% - restarting in 10 s =====>> "%LOG%"
+echo Piper stopped - restarting in 10 seconds. Close this window to stop it.
 timeout /t 10 /nobreak >nul
 goto run

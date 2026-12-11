@@ -7,7 +7,7 @@ laptop's microphone.
 
     python test_whisper_mic.py                          # speak, see what Whisper heard
     python test_whisper_mic.py --model small.en         # try another model
-    python test_whisper_mic.py --expect "Hey Piper, what time is it?"
+    python test_whisper_mic.py --expect "Hey Jarvis, what time is it?"
     python test_whisper_mic.py --save my_voice          # keep each phrase as a .wav
     python test_whisper_mic.py --vad                    # watch speech detection live
 
@@ -24,6 +24,16 @@ from pathlib import Path
 import numpy as np
 
 from test_whisper_file import word_accuracy
+
+
+def wake_phrase_in(text):
+    """True if the current wake phrase ("Hey Jarvis", or "Hey" in text mode) is in text."""
+    from config import WAKE_ENGINE
+    from services import whisper_service as ws
+    if WAKE_ENGINE == "openwakeword":
+        from services.wake_word_service import wake_phrase
+        return all(w in text.lower() for w in wake_phrase().lower().split())
+    return ws.extract_wake_word_command(text) is not None
 
 SERVER_DIR = Path(__file__).resolve().parent
 
@@ -97,7 +107,7 @@ def main():
 
             print(f'   heard: "{text}"')
             line = f"   {took:.2f} s, confidence {ws.last_confidence:.2f}"
-            if ws.extract_wake_word_command(text) is not None:
+            if wake_phrase_in(text):
                 line += ", wake word heard"
             if args.expect:
                 score = word_accuracy(args.expect, text)

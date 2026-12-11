@@ -7,7 +7,7 @@ the result is what the robot would hear from the same audio.
     python test_whisper_file.py range_test
     python test_whisper_file.py range_test\quiet_bedroom\2m_try1.wav
     python test_whisper_file.py range_test --model small.en
-    python test_whisper_file.py range_test --expect "Hey, what's the weather like today?"
+    python test_whisper_file.py range_test --expect "Hey Jarvis, what's the weather like today?"
 
 --model     try another Whisper model on the same audio (default: WHISPER_MODEL in .env)
 --expect    the sentence that was said: prints how many words Whisper got right
@@ -60,7 +60,7 @@ def main():
     if args.model:
         os.environ["WHISPER_MODEL"] = args.model
 
-    from config import WHISPER_MODEL
+    from config import WAKE_ENGINE, WHISPER_MODEL
     from services import whisper_service as ws
 
     files = find_wavs(args.paths)
@@ -84,8 +84,13 @@ def main():
             acc = word_accuracy(args.expect, text)
             scores.append(acc)
             line += f", {acc:.0%} of words right"
-        wake = ws.extract_wake_word_command(text)
-        line += ", wake word heard" if wake is not None else ", no wake word"
+        if WAKE_ENGINE == "openwakeword":
+            from services.wake_word_service import wake_phrase
+            phrase = wake_phrase().lower()
+            found = all(w in text.lower() for w in phrase.split())
+        else:
+            phrase, found = "hey", ws.extract_wake_word_command(text) is not None
+        line += f", '{phrase}' in text" if found else f", no '{phrase}' in text"
         print(line + "\n")
 
     print(f"{len(files)} file(s) with '{WHISPER_MODEL}': "

@@ -10,6 +10,7 @@ import sounddevice as sd
 from faster_whisper import WhisperModel
 
 from config import (
+    WAKE_ENGINE,
     MIC_HIGHPASS_HZ,
     MIC_SOURCE,
     MIN_LEVEL_DBFS,
@@ -24,6 +25,8 @@ from services.noise_filter import (
 )
 
 
+# Text wake word, used only when WAKE_ENGINE=text in .env (with
+# openwakeword, the wake-word model listens for WAKE_MODEL instead).
 # "Hey" is the wake word. Whisper often mishears a lone, short "Hey"
 # as "Hi", "Hay" or "Hei", so those count too. If the user still adds
 # "Piper" after it (or Whisper hears Viper/Pipa/Peiper), that name is
@@ -78,6 +81,14 @@ _PHANTOMS = {
 last_confidence = 0.0
 
 
+def _wake_hotword():
+    """The wake phrase Whisper should expect: "Hey Jarvis" etc., or "Hey"."""
+    if WAKE_ENGINE == "openwakeword":
+        from services.wake_word_service import wake_phrase
+        return wake_phrase()
+    return "Hey"
+
+
 def transcribe_audio(audio):
     """
     Speech to text. `audio` is a float32 array at 16 kHz or a file path.
@@ -98,7 +109,7 @@ def transcribe_audio(audio):
             speech_pad_ms=400,
         ),
         # Nudge Whisper towards spelling the wake word correctly
-        hotwords="Hey",
+        hotwords=_wake_hotword(),
         # Words Whisper should expect (names, medicines, Malaysian English)
         initial_prompt=f"A person talking to Piper, a home companion robot. "
                        f"Words: {WHISPER_VOCAB}.",
@@ -194,16 +205,20 @@ _warned_esp32 = False
 
 
 @contextmanager
-def _open_mic():
+def _open_mic(flush=True):
     """
     Yield a function that returns the next 512-sample float32 block
     (or None if no audio is available yet), from the microphone
     chosen by MIC_SOURCE in config.py.
+
+    flush=False keeps audio that is already waiting, e.g. the command
+    spoken straight after the wake word.
     """
     if MIC_SOURCE == "esp32":
         esp32_mic.start()
         # Drop audio buffered while we were busy (e.g. Piper talking)
-        esp32_mic.flush()
+        if flush:
+            esp32_mic.flush()
 
         global _warned_esp32
         if esp32_mic.is_connected():
@@ -228,7 +243,7 @@ def _open_mic():
             yield lambda: stream.read(BLOCK_SIZE)[0].flatten()
 
 
-def record_utterance(start_timeout=START_TIMEOUT):
+def record_utterance(start_timeout=START_TIMEOUT, flush=True):
     """
     Record from the microphone until the user stops talking.
 
@@ -258,7 +273,7 @@ def record_utterance(start_timeout=START_TIMEOUT):
     silent_blocks = 0
     gap_started = None            # when the audio stream last stalled
 
-    with _open_mic() as read_block:
+    with _open_mic(flush) as read_block:
         # The buffered audio was just flushed, so start the detector afresh
         _reset_vad()
 
@@ -351,11 +366,11 @@ def record_utterance(start_timeout=START_TIMEOUT):
     return np.concatenate(recorded), stats
 
 
-def _record_utterance():
+def _record_utterance(flush=True):
     """Audio of the next phrase that passes the noise check, or None."""
     global last_stats
 
-    audio, stats = record_utterance()
+    audio, stats = record_utterance(flush=flush)
     last_stats = stats
 
     if audio is None:
@@ -392,9 +407,36 @@ def measure_room_noise(seconds=5.0):
     return _room.dbfs
 
 
-def listen():
+_wake = None
+
+
+def wait_for_wake_word():
+    """
+    Listen until the wake-word model (openWakeWord) hears WAKE_MODEL.
+    Nothing is transcribed while waiting. Returns once it is heard; the
+    audio after it stays buffered, so call listen(flush=False) next to
+    catch a command said in the same breath ("Hey Jarvis, what time is it?").
+    """
+    global _wake
+    if _wake is None:
+        from services.wake_word_service import WakeWord
+        _wake = WakeWord()
+
+    with _open_mic(flush=True) as read_block:
+        _wake.reset()
+        while True:
+            block = read_block()
+            if block is None:
+                continue
+            if _wake(block):
+                score = _wake.last_score
+                _wake.reset()
+                return score
+
+
+def listen(flush=True):
     print("Recording speech...")
-    audio = _record_utterance()
+    audio = _record_utterance(flush)
 
     if audio is None:
         print("Recognized: No speech detected.")

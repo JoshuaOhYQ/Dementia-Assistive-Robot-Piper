@@ -39,7 +39,7 @@ from config import MIC_SOURCE
 from services import esp32_mic_receiver as esp32_mic
 from services import whisper_service as ws
 
-DEFAULT_PHRASE = "Hey Piper, what's the weather like today?"
+DEFAULT_PHRASE = "Hey Jarvis, what's the weather like today?"
 
 
 def words(text):

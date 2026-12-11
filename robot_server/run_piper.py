@@ -7,11 +7,30 @@ from services.piper_service import (
     split_sentences,
     wait_until_done,
 )
+from config import WAKE_ENGINE
 from services.whisper_service import (
     describe_mic,
     extract_wake_word_command,
     listen,
+    wait_for_wake_word,
 )
+
+if WAKE_ENGINE == "openwakeword":
+    from services.wake_word_service import wake_phrase
+    WAKE_PHRASE = wake_phrase()
+else:
+    WAKE_PHRASE = "Hey"
+
+
+def strip_wake_phrase(text):
+    """Remove the wake phrase if Whisper also wrote it down
+    ("Hey Jarvis, what time is it?" -> "what time is it?")."""
+    words = [w for w in WAKE_PHRASE.lower().split()]
+    tokens = text.split()
+    i = 0
+    while i < len(tokens) and tokens[i].lower().strip(",.!?;:") in words:
+        i += 1
+    return " ".join(tokens[i:]).strip(" ,.!?;:-") if i else text
 
 
 def stream_response(user_message):
@@ -97,11 +116,39 @@ try:
     print(f"Microphone: {describe_mic()}")
     print(f"Speaker   : {describe_speaker()}")
     print(f"Memory    : {describe_memory()}")
-    print('Say "Hey" to start a conversation.')
+    print(f'Wake word: "{WAKE_PHRASE}" ({WAKE_ENGINE})')
+    print(f'Say "{WAKE_PHRASE}" to start a conversation.')
     awake = False
     last_activity = 0.0
 
     while True:
+        if WAKE_ENGINE == "openwakeword":
+            if not awake:
+                print(f'Waiting for wake word: {WAKE_PHRASE}.')
+                score = wait_for_wake_word()
+                print(f"Wake word heard (score {score:.2f}). Listening for your command.")
+                awake = True
+                last_activity = time.monotonic()
+                # Don't flush: keeps a command said straight after the wake word
+                user = strip_wake_phrase(listen(flush=False))
+            else:
+                listen_start = time.monotonic()
+                user = strip_wake_phrase(listen())
+                if listen_start - last_activity > WAKE_TIMEOUT and not user:
+                    awake = False
+                    print(f'\nNo speech for a while. Say "{WAKE_PHRASE}" to wake me up.')
+                    continue
+
+            if not user:
+                continue
+            if user.strip().lower() in {"exit", "quit"}:
+                break
+
+            stream_response(user)
+            wait_until_done()
+            last_activity = time.monotonic()
+            continue
+
         listen_start = time.monotonic()
         user = listen()
 
@@ -109,11 +156,11 @@ try:
         # end of the window still counts as being in time
         if awake and listen_start - last_activity > WAKE_TIMEOUT:
             awake = False
-            print('\nNo speech for a while. Say "Hey" to wake me up.')
+            print(f'\nNo speech for a while. Say "{WAKE_PHRASE}" to wake me up.')
 
         if not user:
             if not awake:
-                print("Waiting for wake word: Hey.")
+                print(f"Waiting for wake word: {WAKE_PHRASE}.")
             continue
 
         if user.strip().lower() in {"exit", "quit"}:
@@ -123,7 +170,7 @@ try:
 
         if not awake:
             if command is None:
-                print("Wake word not detected. Say: Hey.")
+                print(f"Wake word not detected. Say: {WAKE_PHRASE}.")
                 continue
 
             awake = True

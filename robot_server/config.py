@@ -57,9 +57,25 @@ MIN_LEVEL_DBFS = _optional_float("MIN_LEVEL_DBFS")
 # Words Whisper should expect. Add family names, places and medicines.
 WHISPER_VOCAB = os.getenv(
     "WHISPER_VOCAB",
-    "Hey, medicine, tablets, doctor, appointment, weather, "
+    "Hey Jarvis, medicine, tablets, doctor, appointment, weather, "
     "breakfast, lunch, dinner, lah, already or not, can or not",
 )
+
+# ==============================
+# Wake word
+# ==============================
+
+# "openwakeword": a wake-word model listens for WAKE_MODEL before anything
+#                 is transcribed (faster, ignores the TV better)
+# "text":         Whisper transcribes everything and looks for "Hey"
+WAKE_ENGINE = os.getenv("WAKE_ENGINE", "openwakeword").strip().lower()
+
+# Pre-trained phrase (hey_jarvis, hey_mycroft, alexa, hey_rhasspy) or the
+# path to your own trained model, e.g. models/hey_piper.onnx
+WAKE_MODEL = os.getenv("WAKE_MODEL", "hey_jarvis").strip()
+
+# Score (0-1) needed to wake. Lower = wakes more easily, but more false wakes
+WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.5"))
 
 # ==============================
 # SQL memory database (services/memory_service.py)

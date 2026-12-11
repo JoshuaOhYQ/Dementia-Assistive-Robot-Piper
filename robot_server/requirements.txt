@@ -9,3 +9,4 @@ av<16  # av 19 breaks faster-whisper 1.2.1 (metadata_errors); 15.1 works
 sounddevice
 scipy
 zeroconf
+openwakeword==0.6.0

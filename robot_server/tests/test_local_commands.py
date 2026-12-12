@@ -1,3 +1,5 @@
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 import importlib
 import os
 import sys

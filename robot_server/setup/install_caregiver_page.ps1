@@ -11,7 +11,7 @@ param([switch]$Remove)
 
 $TaskName = "PIPER caregiver page"
 $Port = 5050
-$Folder = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Folder = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)  # robot_server
 $Ts = (Get-Command tailscale.exe -ErrorAction SilentlyContinue).Source
 if (-not $Ts -and (Test-Path "C:\Program Files\Tailscale\tailscale.exe")) { $Ts = "C:\Program Files\Tailscale\tailscale.exe" }
 

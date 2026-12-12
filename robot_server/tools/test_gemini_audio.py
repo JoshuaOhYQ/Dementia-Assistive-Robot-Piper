@@ -4,9 +4,9 @@ Compare two ways of turning speech into text, on the same recordings:
   A. Whisper on this laptop (what the robot uses now)
   B. Gemini, given the audio directly ("idea 5")
 
-    python test_gemini_audio.py range_test
-    python test_gemini_audio.py range_test --expect "Hey Jarvis, what's the weather like today?"
-    python test_gemini_audio.py range_test\fan_on --csv my_results.csv
+    python tools\test_gemini_audio.py range_test
+    python tools\test_gemini_audio.py range_test --expect "Hey Jarvis, what's the weather like today?"
+    python tools\test_gemini_audio.py range_test\fan_on --csv my_results.csv
 
 Needs GEMINI_API_KEY in .env (each file is one Gemini request).
 --expect   the sentence that was said: scores how many words each got right
@@ -14,6 +14,8 @@ Needs GEMINI_API_KEY in .env (each file is one Gemini request).
 
 Results are added to gemini_vs_whisper.csv so you can compare in Excel.
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 
 import argparse
 import csv

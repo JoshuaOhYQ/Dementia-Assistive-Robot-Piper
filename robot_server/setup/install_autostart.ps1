@@ -16,7 +16,7 @@ if ($Remove) {
     exit
 }
 
-$Folder = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Folder = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)  # robot_server
 $Bat = Join-Path $Folder "start_piper.bat"
 if (-not (Test-Path $Bat)) { throw "start_piper.bat not found next to this script." }
 

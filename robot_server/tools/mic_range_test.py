@@ -5,9 +5,9 @@ does the INMP441 still hear you, and does Whisper get the words right?
 It uses exactly the same listening code as run_piper.py
 (services/whisper_service.py), so the results match what the robot does.
 
-    python mic_range_test.py --condition "quiet bedroom"
-    python mic_range_test.py --condition "fan on"
-    python mic_range_test.py --condition "TV on"
+    python tools\mic_range_test.py --condition "quiet bedroom"
+    python tools\mic_range_test.py --condition "fan on"
+    python tools\mic_range_test.py --condition "TV on"
 
 Close run_piper.py first (only one program can receive the ESP32 audio).
 
@@ -24,6 +24,8 @@ What happens:
 Measure distances from the microphone with a tape measure, with the ESP32
 and mic fixed where they sit on the robot.
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 
 import argparse
 import csv

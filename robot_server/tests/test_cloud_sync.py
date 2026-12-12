@@ -1,10 +1,12 @@
 """Checks the sync between the caregiver website (Firebase) and PIPER's memory.
 
-    python test_cloud_sync.py
+    python tests\test_cloud_sync.py
 
 No internet or Firebase needed: Firestore is replaced by a fake. Uses a
 throwaway database, so the real piper_diary.db is not touched.
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 import os
 import tempfile
 import unittest

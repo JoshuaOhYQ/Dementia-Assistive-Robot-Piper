@@ -1,10 +1,12 @@
 """Checks the link between the voice chat and the SQL memory database.
 
-    python test_memory_link.py
+    python tests\test_memory_link.py
 
 No microphone, no ESP32 and no Gemini key needed: Gemini is replaced by a
 fake. Uses a throwaway database, so the real piper_diary.db is not touched.
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 import os
 import sys
 import tempfile

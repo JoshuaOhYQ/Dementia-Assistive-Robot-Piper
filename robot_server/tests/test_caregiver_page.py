@@ -1,9 +1,11 @@
 """Checks the caregiver page without opening a browser.
 
-    python test_caregiver_page.py
+    python tests\test_caregiver_page.py
 
 Uses a throwaway database, so the real piper_diary.db is not touched.
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 import os
 import tempfile
 import unittest

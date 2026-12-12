@@ -4,14 +4,16 @@ Test Whisper on saved recordings - no ESP32 or microphone needed.
 Uses the robot's real speech-to-text code (services/whisper_service.py), so
 the result is what the robot would hear from the same audio.
 
-    python test_whisper_file.py range_test
-    python test_whisper_file.py range_test\quiet_bedroom\2m_try1.wav
-    python test_whisper_file.py range_test --model small.en
-    python test_whisper_file.py range_test --expect "Hey Jarvis, what's the weather like today?"
+    python tools\test_whisper_file.py range_test
+    python tools\test_whisper_file.py range_test\quiet_bedroom\2m_try1.wav
+    python tools\test_whisper_file.py range_test --model small.en
+    python tools\test_whisper_file.py range_test --expect "Hey Jarvis, what's the weather like today?"
 
 --model     try another Whisper model on the same audio (default: WHISPER_MODEL in .env)
 --expect    the sentence that was said: prints how many words Whisper got right
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 
 import argparse
 import os

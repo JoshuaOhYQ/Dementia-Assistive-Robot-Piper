@@ -103,10 +103,23 @@ PIPER_BACKEND_DIR = os.getenv(
     str(Path(__file__).resolve().parent.parent / "piper-smart-home" / "backend"),
 )
 
-# How much past conversation Gemini is given whenever a new chat starts
-# (restart, 10 min of quiet, new note, error). About 4 characters per token;
-# 16000 is roughly the last 180 lines. Everything stays in the database anyway.
+# How much RECENT past conversation Gemini is given word-for-word whenever a
+# new chat starts (restart, 10 min of quiet, new note, error). About 4
+# characters per token. Everything is kept in the database for good either
+# way (MEMORY_KEEP_DAYS); this is only how much of it is sent raw. Once the
+# saved conversation since the last summary grows past this, the older part
+# is condensed into a short running summary (see memory_service.py) instead
+# of being sent raw or dropped, so Piper still remembers it without paying
+# to re-send the whole transcript every time a chat resets.
 MEMORY_PROMPT_CHARS = int(os.getenv("MEMORY_PROMPT_CHARS", "16000"))
+
+# ==============================
+# Spoken reminders (services/reminder_service.py)
+# ==============================
+
+# PIPER says each item on the caregiver's schedule aloud when it is due.
+# REMINDERS=off in .env turns this off.
+REMINDERS = os.getenv("REMINDERS", "on").strip().lower() not in ("off", "0", "no", "false")
 
 # ==============================
 # Caregiver page (caregiver_page.py)

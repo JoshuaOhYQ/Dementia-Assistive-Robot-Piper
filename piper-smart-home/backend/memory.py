@@ -103,6 +103,12 @@ CREATE TABLE IF NOT EXISTS facts (
     set_by   TEXT NOT NULL DEFAULT 'caregiver',
     updated  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS summary (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    covered_until INTEGER NOT NULL DEFAULT 0,  -- ts of the newest line folded in
+    text          TEXT    NOT NULL DEFAULT ''
+);
 """
 
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -204,6 +210,15 @@ class Memory:
                 (now, session, "piper", said, route, json.dumps(detail) if detail else None))
             self._conn.commit()
 
+    def record_piper(self, said: str, now: int | None = None) -> None:
+        """Store something PIPER said without being asked (a reminder)."""
+        now = int(time.time()) if now is None else int(now)
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO conversation (ts, session, speaker, text, route) VALUES (?,?,?,?,?)",
+                (now, self._session_for(now), "piper", said.strip()[:MAX_TEXT], "chat"))
+            self._conn.commit()
+
     def _session_for(self, now: int) -> int:
         row = self._conn.execute(
             "SELECT ts, session FROM conversation ORDER BY ts DESC, id DESC LIMIT 1").fetchone()
@@ -259,15 +274,18 @@ class Memory:
                 "SELECT ts, speaker, text, route FROM conversation WHERE ts>=? AND ts<? "
                 "ORDER BY ts, id", (start, end)).fetchall()
 
-    def history(self, max_chars: int = 12000) -> list[tuple]:
-        """As much of ALL saved conversation as fits in max_chars, newest kept,
-        returned oldest first: (ts, session, speaker, text).
+    def history(self, max_chars: int = 12000, since: int = 0) -> list[tuple]:
+        """As much saved conversation after `since` as fits in max_chars,
+        newest kept, returned oldest first: (ts, session, speaker, text).
         This is what lets a new chat (after a restart, a long quiet or any
-        reset) carry on with everything that was said before."""
+        reset) carry on with what was said before. `since` is normally the
+        summary's covered_until (see summary()/set_summary()), so lines
+        already folded into the running summary aren't sent twice."""
         out, used = [], 0
         with self._lock:
             rows = self._conn.execute(
-                "SELECT ts, session, speaker, text FROM conversation ORDER BY id DESC")
+                "SELECT ts, session, speaker, text FROM conversation "
+                "WHERE ts >= ? ORDER BY id DESC", (since,))
             for row in rows:
                 used += len(row[3]) + 20
                 if used > max_chars:
@@ -557,6 +575,25 @@ class Memory:
     def facts(self) -> list[tuple]:
         with self._lock:
             return self._conn.execute("SELECT key, value FROM facts ORDER BY key").fetchall()
+
+    # --------------------------------------------------------------- summary
+
+    def summary(self) -> tuple[int, str]:
+        """(covered_until, text): the running summary of older conversation,
+        and the ts of the newest line already folded into it. (0, "") if
+        nothing has been summarized yet."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT covered_until, text FROM summary WHERE id=1").fetchone()
+        return row if row else (0, "")
+
+    def set_summary(self, covered_until: int, text: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO summary (id, covered_until, text) VALUES (1, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET covered_until=excluded.covered_until, "
+                "text=excluded.text", (int(covered_until), text.strip()[:4000]))
+            self._conn.commit()
 
     # -------------------------------------------------------------- retention
 

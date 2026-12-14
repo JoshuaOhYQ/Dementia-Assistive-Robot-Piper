@@ -1,6 +1,7 @@
 import time
 import traceback
-from chatbot.gemini_service import clean_reply, stream_gemini
+from chatbot.gemini_service import clean_reply, note_said, stream_gemini
+from services import reminder_service
 from services.memory_service import describe_memory
 from services.piper_service import (
     describe_speaker,
@@ -136,16 +137,35 @@ def respond(user):
     wait_until_done()
 
 
+def remind():
+    """Speak the reminders that are due. True if there were any."""
+    lines = reminder_service.take()
+    for line in lines:
+        print(f"\nReminder: {line}")
+        speak(line)
+        note_said(line)
+    wait_until_done()
+    return bool(lines)
+
+
 def conversation():
     """Listen and reply until the user says exit."""
     awake = False
     last_activity = 0.0
 
     while True:
+        # Checked between recordings, so PIPER never records its own reminder.
+        # It stays awake afterwards, so "I've taken it" needs no wake word.
+        if reminder_service.due() and remind():
+            awake = True
+            last_activity = time.monotonic()
+
         if WAKE_ENGINE == "openwakeword":
             if not awake:
                 print(f'Waiting for wake word: {WAKE_PHRASE}.')
-                score = wait_for_wake_word()
+                score = wait_for_wake_word(interrupt=reminder_service.due)
+                if score is None:
+                    continue
                 print(f"Wake word heard (score {score:.2f}). Listening for your command.")
                 awake = True
                 last_activity = time.monotonic()
@@ -226,6 +246,7 @@ try:
             print(f"Caregiver : {start_in_background()}")
         except Exception as e:                    # the page must never stop PIPER
             print(f"Caregiver : not started ({e})")
+    print(f"Reminders : {reminder_service.describe()}")
     print(f'Wake word: "{WAKE_PHRASE}" ({WAKE_ENGINE})')
     print(f'Say "{WAKE_PHRASE}" to start a conversation.')
     warm_up()

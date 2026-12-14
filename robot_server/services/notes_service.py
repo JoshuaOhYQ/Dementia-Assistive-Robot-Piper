@@ -7,6 +7,8 @@ Look at, add or delete them with memory_notes.py.
 
   "remember that my daughter is Mei"  -> saved, and Piper confirms it
   "I have two pets"                   -> saved quietly
+  "I'm feeling a little tired"        -> not a note (it passes); "remember that
+                                         ..." still saves it
   "what is my medicine schedule?"     -> read back word for word, never by
                                          Gemini, so a dose can't be made up
   "what do I have today?"             -> today's schedule, from the caregiver page
@@ -98,6 +100,56 @@ _PASSING = re.compile(
     r"\b(?:question|idea|problem|headache|pain|hurts?|minute|moment|today|now|"
     r"tonight|this|that|it|you)\b", re.I)
 
+# A broad fallback: anything substantive the person says is worth saving, not
+# just the fixed personal-fact patterns above, so Piper remembers things like
+# "I need a towel, ice cream and tissue box" without being told "remember that".
+_QUESTION_START = re.compile(
+    r"^(?:who|what|when|where|why|how|which|is|are|was|were|do|does|did|"
+    r"can|could|would|will|shall|should|have|has|had|am)\b", re.I)
+_FILLER_WORDS = {
+    "i", "a", "an", "the", "to", "of", "and", "or", "but", "so", "well", "oh",
+    "yes", "yeah", "yep", "no", "nope", "nah", "ok", "okay", "alright", "all",
+    "right", "hmm", "hmmm", "um", "uh", "hello", "hi", "hey", "bye", "goodbye",
+    "thanks", "thank", "you", "welcome", "please", "sorry", "piper", "now",
+}
+
+
+# How someone feels right now is not a lasting fact about them. It stays in the
+# saved conversation, but is not made into a note.
+_FEELING = re.compile(
+    r"\b(?:feel|feels|feeling|felt|headaches?|migraine|toothache|stomach ?ache|backache|"
+    r"pains?|painful|hurts?|hurting|ach(?:es?|ing|y)|sore|cough(?:s|ing)?|fever|dizzy|"
+    r"nause(?:a|ous)|vomit(?:ed|ing)?|breathless|unwell|flu)\b"
+    r"|\b(?:i'?m|i am|i was|i've been|i have been)\s+(?:\w+\s+){0,3}?"
+    r"(?:tired|sleepy|exhausted|weak|sick|ill|sad|happy|lonely|bored|hungry|thirsty|cold|hot|"
+    r"worried|anxious|scared|upset|angry|confused|fine|good|okay|ok|alright|great|better|well)\b"
+    r"|\b(?:have|got|caught) a (?:bad )?cold\b"
+    r"|\b(?:slept|sleep) (?:badly|poorly|well)\b|\b(?:couldn'?t|can'?t|didn'?t) sleep\b"
+    # an answer to "how long?" or "how bad?"
+    r"|^(?:since|a little|a bit|mostly|very bad|quite bad)\b", re.I)
+# ...unless the sentence says it is how things always are
+_LASTING = re.compile(r"\b(?:allergic|always|usually|every|diagnosed)\b", re.I)
+
+
+def passing_feeling(text):
+    """True for "I'm feeling a little tired" or "I have a headache"."""
+    text = text.replace("\u2019", "'").strip()
+    return bool(_FEELING.search(text)) and not _LASTING.search(text)
+
+
+def _worth_saving(text):
+    """True for a plain, substantive statement worth remembering on its own,
+    without needing "remember that" or matching _PERSONAL. Excludes
+    questions, filler/small talk, and anything about medicine (handled
+    separately, so it is never duplicated as an untracked note)."""
+    words = re.findall(r"[a-z']+", text.lower())
+    if len(words) < 3 or "?" in text or _QUESTION_START.search(text.strip()):
+        return False
+    if _MED.search(text):
+        return False
+    meaningful = [w for w in words if w not in _FILLER_WORDS]
+    return len(meaningful) >= 2
+
 _MED_QUESTION = re.compile(
     r"\b(?:when|what|which|how (?:many|much|often)|schedule|remind me|tell me|do i)\b", re.I)
 
@@ -136,6 +188,14 @@ def reply_for(text):
                      r"what (?:medicines?|medications?|pills?|tablets?)|which)\b", text, re.I):
             return medicine_reply()
 
+    # "I took my medicine yesterday" is a statement for the diary, not a
+    # schedule question, even though it contains "yesterday"
+    med_taken_statement = _MED.search(text) and _TAKEN.search(text)
+    if not med_taken_statement and _YESTERDAY_QUESTION.search(text):
+        reply = yesterday_reply()
+        if reply:
+            return reply
+
     if _TOMORROW_QUESTION.search(text):
         reply = tomorrow_reply()
         if reply:
@@ -146,13 +206,15 @@ def reply_for(text):
         if reply:
             return reply
 
-    if _SCHEDULE_QUESTION.search(text):
+    # "my schedule" alone means today, but not "my schedule yesterday / on Monday"
+    if _SCHEDULE_QUESTION.search(text) and not _OTHER_DAY.search(text):
         reply = schedule_reply()
         if reply:
             return reply
 
-    if (_PERSONAL.search(text) and "?" not in text
-            and not _MED.search(text) and not _PASSING.search(text)):
+    personal = (_PERSONAL.search(text) and "?" not in text
+                and not _MED.search(text) and not _PASSING.search(text))
+    if (personal or _worth_saving(text)) and not passing_feeling(text):
         try:
             saved, _, replaced = add(text)
             print(f"[notes] saved: {saved}" + (f" (replaces: {replaced})" if replaced else ""))
@@ -173,6 +235,13 @@ _TOMORROW_QUESTION = re.compile(
     r"|what(?:'s| is) (?:on |happening |planned )?(?:for )?tomorrow"
     r"|(?:anything|any appointments?|plans?) (?:on |for )?tomorrow"
     r"|my (?:schedule|plan|appointments?) (?:for )?tomorrow)\b", re.I)
+_YESTERDAY_QUESTION = re.compile(
+    r"\b(?:schedule|routine|plans?|planned|appointments?)\b.*\byesterday\b"
+    r"|\bwhat (?:did|do) i (?:have|had) (?:on |to do )?yesterday\b"
+    r"|\byesterday'?s (?:schedule|routine|plans?|appointments?)\b", re.I)
+_OTHER_DAY = re.compile(
+    r"\b(?:yesterday|tomorrow|last|next week|ago|"
+    r"mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?)\b", re.I)
 _NEXT_EVENT_QUESTION = re.compile(
     r"\b(?:when(?:'s| is) my (?:next )?(?:appointment|check-?up|doctor'?s? visit)"
     r"|(?:next|upcoming) (?:appointment|check-?up|event|outing)"
@@ -295,6 +364,18 @@ def tomorrow_reply(now=None):
     return "Tomorrow: " + _say_items(pairs[:8])
 
 
+def yesterday_reply(now=None):
+    """Yesterday's schedule, or None if the caregiver has not set one."""
+    from datetime import timedelta
+    memory = _memory()
+    if memory is None or not memory.schedule():
+        return None
+    pairs = memory.doses_on((now or datetime.now()) - timedelta(days=1))
+    if not pairs:
+        return "There was nothing on your schedule yesterday."
+    return "Yesterday's schedule was: " + _say_items(pairs[:8])
+
+
 def next_event_reply(now=None):
     """The next one-off event (appointment), or None if the caregiver set none."""
     from datetime import timedelta
@@ -321,9 +402,12 @@ def next_event_reply(now=None):
 def prompt_lines():
     """Lines for Gemini's system prompt."""
     lines = [
-        "You cannot save notes, set alarms or give reminders yourself. Never say you "
-        "have noted, saved or will remind the user of something. If they want something "
-        "saved, ask them to say: remember that, followed by what to remember."]
+        "Everything meaningful the user tells you is already remembered automatically "
+        "by the robot, not by you; never ask them to say 'remember that' first, and "
+        "never say you personally have noted or saved something, since you are not "
+        "the one who saves it. You also cannot set alarms or give reminders at a "
+        "future time yourself. The robot speaks reminders for the family's schedule; "
+        "for a new one, say their family can add it on the caregiver page."]
     from datetime import timedelta
     today = datetime.now()
     lines.append(f"Today is {today:%A} {today.day} {today:%B %Y}.")

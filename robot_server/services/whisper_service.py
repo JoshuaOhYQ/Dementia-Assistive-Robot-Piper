@@ -410,12 +410,13 @@ def measure_room_noise(seconds=5.0):
 _wake = None
 
 
-def wait_for_wake_word():
+def wait_for_wake_word(interrupt=None):
     """
     Listen until the wake-word model (openWakeWord) hears WAKE_MODEL.
     Nothing is transcribed while waiting. Returns once it is heard; the
     audio after it stays buffered, so call listen(flush=False) next to
     catch a command said in the same breath ("Hey Jarvis, what time is it?").
+    Returns None instead if interrupt() becomes true (a reminder is due).
     """
     global _wake
     if _wake is None:
@@ -425,6 +426,8 @@ def wait_for_wake_word():
     with _open_mic(flush=True) as read_block:
         _wake.reset()
         while True:
+            if interrupt is not None and interrupt():
+                return None
             block = read_block()
             if block is None:
                 continue

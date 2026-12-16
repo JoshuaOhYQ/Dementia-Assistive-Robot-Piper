@@ -28,7 +28,13 @@
      (no password): join it with your phone and pick your Wi-Fi on the
      page that opens (or go to 192.168.4.1). It is remembered. Hold BOOT
      while pressing EN/RESET to change it later.
-  3. The blue LED (GPIO 2) is on while audio is streaming.
+  3. The blue LED (GPIO 2) shows how far the robot got:
+       fast blink (4x a second)  setup page is open (join "PIPER-Setup")
+       slow blink (1x a second)  joining Wi-Fi
+       double blink, pause       Wi-Fi OK, but the laptop is not reached
+                                 (PIPER not running, wrong IP, firewall)
+       on, short dip every 2 s   mic connected, speaker link not yet
+       solid on                  mic and speaker both connected - ready
 
   If the network blocks mDNS (some campus networks do), the sketch uses
   the laptop IP typed on the setup page (or SERVER_IP_FALLBACK below).
@@ -137,6 +143,40 @@ unsigned long lastReport = 0;
 unsigned long lastMicTry = 0;
 unsigned long lastSpeakerTry = 0;
 
+// ---- Status LED: what the robot is doing, at a glance ----
+enum LedState : uint8_t {
+  LED_OFF,        // starting up
+  LED_SETUP,      // fast blink: setup page open
+  LED_JOINING,    // slow blink: joining Wi-Fi
+  LED_NO_SERVER,  // double blink: Wi-Fi OK, laptop not reached
+  LED_MIC_ONLY,   // on with a short dip: mic linked, speaker not yet
+  LED_READY       // solid: mic and speaker linked
+};
+volatile LedState ledState = LED_OFF;
+
+// Runs on its own so the LED keeps blinking while loop() is blocked
+// joining Wi-Fi, connecting, or playing a clip.
+static void ledTask(void *) {
+  for (;;) {
+    unsigned long t = millis();
+    bool on = false;
+    switch (ledState) {
+      case LED_SETUP:     on = (t / 125) % 2;                 break;
+      case LED_JOINING:   on = (t / 500) % 2;                 break;
+      case LED_NO_SERVER: { unsigned long p = t % 2000;       // blink-blink-pause
+                            on = p < 150 || (p >= 300 && p < 450); } break;
+      case LED_MIC_ONLY:  on = (t % 2000) >= 150;             break;
+      case LED_READY:     on = true;                          break;
+      default:            on = false;                         break;
+    }
+    digitalWrite(STATUS_LED, on);
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+// The state once Wi-Fi is up, from which links are connected.
+static void showLinkState();
+
 // millis() comparisons written so they survive the 49-day rollover
 static inline bool reached(unsigned long deadline) {
   return (long)(millis() - deadline) >= 0;
@@ -238,11 +278,11 @@ static void runSetupPage() {
   });
   web.begin();
 
+  ledState = LED_SETUP;
   unsigned long until = millis() + SETUP_PAGE_MINUTES * 60000UL;
   while (millis() < until) {
     dns.processNextRequest();
     web.handleClient();
-    digitalWrite(STATUS_LED, (millis() / 250) % 2);   // fast blink = setup mode
     delay(2);
   }
   Serial.println("Setup page timed out - restarting to try the saved Wi-Fi again.");
@@ -264,6 +304,7 @@ void connectWiFi() {
     Serial.println("No Wi-Fi saved yet.");
     runSetupPage();                           // does not return
   }
+  ledState = LED_JOINING;
   Serial.printf("Joining Wi-Fi \"%s\"", wifiSsid.c_str());
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // no power saving: steadier audio
@@ -274,11 +315,10 @@ void connectWiFi() {
       Serial.println("\nCould not join that Wi-Fi.");
       runSetupPage();                         // does not return
     }
-    digitalWrite(STATUS_LED, (millis() / 1000) % 2);  // slow blink = joining
     delay(500);
     Serial.print(".");
   }
-  digitalWrite(STATUS_LED, LOW);
+  ledState = LED_NO_SERVER;
   Serial.printf("\nWi-Fi connected, ESP32 IP %s\n", WiFi.localIP().toString().c_str());
 
   // mDNS has to be running on the ESP32 before it can look names up.
@@ -456,8 +496,6 @@ static void ensureMicLink() {
     return;
   }
 
-  digitalWrite(STATUS_LED, LOW);
-
   if (!dueAgain(lastMicTry, RETRY_MS)) {
     return;
   }
@@ -470,13 +508,12 @@ static void ensureMicLink() {
   Serial.printf("Connecting mic to %s:%u ... ", serverIP.toString().c_str(), MIC_PORT);
 
   if (!micClient.connect(serverIP, MIC_PORT, CONNECT_TIMEOUT)) {
-    Serial.println("failed. Is the robot server (python test_chat.py) running?");
+    Serial.println("failed. Is PIPER (python run_piper.py) running on the laptop?");
     return;
   }
 
   micClient.setNoDelay(true);
   Serial.println("connected, streaming.");
-  digitalWrite(STATUS_LED, HIGH);
   clearMic();   // start from fresh audio, not what queued while offline
 }
 
@@ -509,7 +546,6 @@ static void streamMic() {
   if (got > 0 && micClient.write(sendBuf, got) != got) {
     Serial.println("Mic send failed - reconnecting.");
     micClient.stop();
-    digitalWrite(STATUS_LED, LOW);
     return;
   }
 
@@ -528,11 +564,18 @@ static void streamMic() {
   }
 }
 
+static void showLinkState() {
+  if (!micClient.connected())          ledState = LED_NO_SERVER;
+  else if (!speakerClient.connected()) ledState = LED_MIC_ONLY;
+  else                                 ledState = LED_READY;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(500);
   pinMode(STATUS_LED, OUTPUT);
   digitalWrite(STATUS_LED, LOW);
+  xTaskCreatePinnedToCore(ledTask, "led", 2048, NULL, 1, NULL, 0);
 
   mic.setPins(I2S_SCK, I2S_WS, -1, I2S_SD);
   if (!mic.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_32BIT,
@@ -565,7 +608,6 @@ void setup() {
 
 void loop() {
   if (WiFi.status() != WL_CONNECTED) {
-    digitalWrite(STATUS_LED, LOW);
     micClient.stop();
     speakerClient.stop();
     connectWiFi();
@@ -573,6 +615,7 @@ void loop() {
 
   ensureMicLink();
   ensureSpeakerLink();
+  showLinkState();
 
   // A waiting reply wins: play it, with the mic paused meanwhile.
   if (speakerClient.connected() && speakerClient.available() > 0) {

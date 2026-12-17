@@ -103,7 +103,7 @@ const uint16_t SPEAKER_PORT = 5002;
 #define STATUS_LED  2
 #define SAMPLE_RATE 16000
 #define CHUNK       512  // 32 ms per packet - the size Silero VAD wants
-#define GAIN_SHIFT  14   // 16 = no gain, 14 = 4x louder, 13 = 8x. Raise the number if "peak" hits 100 %
+#define GAIN_SHIFT  16   // 16 = no gain, 14 = 4x louder, 13 = 8x. Raise the number if "peak" hits 100 %
 
 // Piper's own rate; every clip carries its real rate in the header,
 // so this is only what the DAC starts at.

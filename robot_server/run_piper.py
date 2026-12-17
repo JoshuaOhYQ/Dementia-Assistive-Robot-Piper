@@ -247,6 +247,8 @@ try:
         except Exception as e:                    # the page must never stop PIPER
             print(f"Caregiver : not started ({e})")
     print(f"Reminders : {reminder_service.describe()}")
+    from services import house_service
+    print(f"House     : {house_service.describe()}")
     print(f'Wake word: "{WAKE_PHRASE}" ({WAKE_ENGINE})')
     print(f'Say "{WAKE_PHRASE}" to start a conversation.')
     warm_up()

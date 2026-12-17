@@ -16,6 +16,11 @@ from datetime import datetime
 
 import config
 from diary import Diary
+
+
+def _span(seconds: int) -> str:
+    """'20 min' for real use, '60 s' for a quick bench test."""
+    return f"{seconds // 60} min" if seconds >= 120 else f"{seconds} s"
 from smart_home import SmartHome
 
 log = logging.getLogger("piper.rules")
@@ -45,6 +50,14 @@ class RuleEngine:
         return None if v is None else bool(v)
 
     def _stove_seconds(self) -> int:
+        """Seconds the stove has been on with nobody in the kitchen.
+
+        The house board sends this as stove_unattended_seconds (it restarts
+        whenever the IR sensor sees someone). Older firmware only sends
+        stove_on_seconds, which is used instead."""
+        alone = self.home.sensors.get("stove_unattended_seconds", {}).get("value")
+        if alone is not None:
+            return int(alone)
         return int(self.home.sensors.get("stove_on_seconds", {}).get("value", 0))
 
     # -- the tick ----------------------------------------------------------
@@ -112,15 +125,15 @@ class RuleEngine:
 
         if on_for >= config.RULES["stove_cutoff_after_s"]:
             ok, _ = self.home.command("stove", "off", source="rule")
-            self.diary.log("stove", f"cut off automatically after {on_for//60} min", source="rule")
-            self.alert(f"PIPER: the stove was left on for {on_for//60} minutes with "
-                       f"nobody in the room. It has been switched off automatically.")
+            self.diary.log("stove", f"cut off automatically after {_span(on_for)}", source="rule")
+            self.alert(f"PIPER: the stove was left on for {_span(on_for)} with "
+                       f"nobody in the kitchen. It has been switched off automatically.")
             self.speak("I have turned the stove off for you, it was left on for a while.")
             log.warning("RULE stove cutoff after %ss (published=%s)", on_for, ok)
 
         elif on_for >= config.RULES["stove_warn_after_s"] and not self._stove_warned:
             self._stove_warned = True
-            self.diary.log("stove", f"warning, on {on_for//60} min unattended", source="rule")
+            self.diary.log("stove", f"warning, on {_span(on_for)} unattended", source="rule")
             self.speak("The stove has been on for a while and nobody is in the kitchen. "
                        "Please check it, and turn it off with the knob if you've finished. "
                        "If it stays on, I'll switch it off for safety.")

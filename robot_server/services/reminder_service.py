@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 
 from config import REMINDERS
-from services import memory_service
+from services import house_service, memory_service
 
 LATE_S = 600            # how late a reminder may still be spoken
 CHECK_EVERY_S = 15
@@ -38,6 +38,8 @@ def _waiting(now):
 def due():
     """Cheap enough to call for every block of microphone audio."""
     global _checked, _is_due
+    if house_service.waiting():          # e.g. the unattended-stove warning
+        return True
     if time.monotonic() - _checked >= CHECK_EVERY_S:
         _checked = time.monotonic()
         try:
@@ -56,10 +58,13 @@ def take(now=None):
     """The reminders to speak now; they are marked as said."""
     global _is_due
     _is_due = False
+    house = house_service.take()         # house safety lines go first
+    for line in house:
+        memory_service.remember_announcement(line)
     try:
         now = now or datetime.now()
         waiting = _waiting(now)
-        lines = []
+        lines = list(house)
         for hhmm in sorted({t for t, _ in waiting}):
             items = [i for t, i in waiting if t == hhmm]
             _done.update((now.date(), hhmm, i["name"]) for i in items)
@@ -82,12 +87,12 @@ def take(now=None):
             for item in items:
                 if item["kind"] != "medicine":
                     lines.append(f"{opening} It's time for {_named(item)}.")
-        for line in lines:
+        for line in lines[len(house):]:
             memory_service.remember_announcement(line)
         return lines
     except Exception as e:                        # noqa: BLE001
         print(f"[reminders] could not remind: {e}")
-        return []
+        return house
 
 
 def describe():

@@ -15,6 +15,8 @@ answers, so it cannot invent a dose that was never recorded.
 """
 from __future__ import annotations
 
+import re
+
 import config
 from diary import KINDS, WINDOWS, Diary, clock
 
@@ -54,6 +56,11 @@ def validate(raw) -> tuple[dict | None, str | None]:
     if window not in WINDOWS:
         return None, f"window '{window}' not allowed"
 
+    if thing is not None and thing not in THINGS and kind == "note":
+        # A note is looked up by the person's own words (see answer()), so an
+        # off-menu "thing" such as "breakfast" is not a reason to refuse.
+        thing = None
+
     if thing is not None:
         if thing not in THINGS:
             return None, f"thing '{thing}' not allowed"
@@ -80,13 +87,23 @@ def refusal_line(reason: str) -> str:
 # Step 8 — the spoken answer
 # ---------------------------------------------------------------------------
 
-def answer(diary: Diary, query: dict, home=None) -> str:
-    """Look the query up and return one or two plain sentences."""
+def answer(diary: Diary, query: dict, home=None, text: str = "") -> str:
+    """Look the query up and return one or two plain sentences.
+
+    text = the person's own question; used to pick the notes it is about."""
     kind, window, thing = query["kind"], query["window"], query.get("thing")
     when = WINDOW_WORDS[window]
 
     if thing:
         return _answer_device(diary, thing, window, when, home)
+
+    if kind == "device" and _says_light_without_room(text):
+        # "did I switch off the light?" — don't guess a room, and don't answer
+        # with the fan. Go through every light that has a note.
+        lights = [d for d in config.DEVICES if d.endswith("_light")]
+        said = [_answer_device(diary, d, window, when, home) for d in lights
+                if diary.events_for(d, window)]
+        return " ".join(said) if said else f"I don't have any note about the lights {when}."
 
     rows = diary.events_in(kind, window) or []
 
@@ -117,6 +134,14 @@ def answer(diary: Diary, query: dict, home=None) -> str:
     # kind == "note": things worth remembering from the conversation
     if not rows:
         return f"I don't have any notes {when}."
+    topic = topic_words(text)
+    if topic:
+        # "what did I have for breakfast?" -> only the breakfast note.
+        # "did I lock the door?" with no note about a door -> say so honestly,
+        # never read out unrelated notes as if they answered it.
+        rows = [r for r in rows if _mentions(f"{r[1]} {r[2]}", topic)]
+        if not rows:
+            return NO_NOTE_ABOUT
     last = rows[-3:]
     parts = [f"at {clock(ts)}, {event}: {value}" for ts, event, value, _ in last]
     return f"Here is what I noted {when}: " + "; ".join(parts) + "."
@@ -165,24 +190,73 @@ _UNSUPPORTED_TIME = ("last week", "this week", "last month", "days ago", "weeks 
                      "saturday", "sunday", "the other day")
 
 
+def window_in_words(text: str) -> str | None:
+    """The time the person actually named, or None if they named none.
+
+    "unsupported" for times PIPER can't look up (validate() refuses those).
+    Used both offline and to correct the model: if it answers "today" for
+    "did I take my EVENING medicine?", the morning dose must not count."""
+    t = text.lower()
+    if any(w in t for w in _UNSUPPORTED_TIME):
+        return "unsupported"
+    if "yesterday" in t or "last night" in t:
+        return "yesterday"
+    if "morning" in t:
+        return "this_morning"
+    if "afternoon" in t:
+        return "this_afternoon"
+    if "evening" in t or "tonight" in t or "night" in t:
+        return "this_evening"
+    if "today" in t:
+        return "today"
+    return None
+
+
+NO_NOTE_ABOUT = "I'm sorry, I don't have a note about that."
+
+# Words that say nothing about WHAT the note is about.
+_NOT_TOPIC = set("""
+a an the and or but if so to of for in on at by with about from up down out over
+i me my mine myself you your we our us he she him her they them it its this that these those
+did do does done doing have has had having is am are was were be been being will would can could
+should shall may might must what when where which who whom whose why how any anyone anybody
+anything some someone somebody something one ever already yet just now still again or not
+today yesterday morning afternoon evening tonight night last this earlier later time
+eat eaten ate get got go went come came see saw take took make made happen happened
+please tell remember know think sure lah ah
+""".split())
+
+
+def _says_light_without_room(text: str) -> bool:
+    t = (text or "").lower()
+    if not ("light" in t or "lamp" in t):
+        return False
+    return not any(r in t for r in ("living", "bedroom", "kitchen", "sitting", "hall"))
+
+
+def topic_words(text: str) -> list[str]:
+    """Content words of a question: "did I feed the cat?" -> ["feed", "cat"]."""
+    words = re.findall(r"[a-z]+", (text or "").lower())
+    return [w for w in words if len(w) > 2 and w not in _NOT_TOPIC]
+
+
+def _mentions(note: str, topic: list[str]) -> bool:
+    """True if the note shares a word with the topic ("visit" ~ "visitor")."""
+    note_words = re.findall(r"[a-z]+", note.lower())
+    for w in topic:
+        for n in note_words:
+            if n == w or (len(w) >= 4 and len(n) >= 4 and n[:5] == w[:5]):
+                return True
+    return False
+
+
 def from_keywords(text: str) -> dict | None:
     """Turn a plain question into a query without an LLM. None if it isn't one."""
     t = text.lower()
     if not any(w in t for w in _ASK_WORDS):
         return None
 
-    if any(w in t for w in _UNSUPPORTED_TIME):
-        window = "unsupported"          # validate() refuses it with an honest line
-    elif "yesterday" in t or "last night" in t:
-        window = "yesterday"
-    elif "morning" in t:
-        window = "this_morning"
-    elif "afternoon" in t:
-        window = "this_afternoon"
-    elif "evening" in t or "tonight" in t:
-        window = "this_evening"
-    else:
-        window = "today"
+    window = window_in_words(t) or "today"
 
     if any(w in t for w in _MED_WORDS):
         return {"kind": "medication", "window": window, "thing": None}

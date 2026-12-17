@@ -88,8 +88,17 @@ def _write_log():
     os.replace(tmp, LOG_PATH)    # never leave a half-written CSV if Excel has it open
 
 
+# Rule warnings for the robot to say out loud. robot_server collects them from
+# GET /api/announcements every few seconds and speaks them on the robot.
+_announcements: list[dict] = []
+_announce_lock = threading.Lock()
+
+
 def _speak(text: str):
     log.info("SPEAK (rule): %s", text)
+    with _announce_lock:
+        _announcements.append({"text": text, "ts": int(time.time())})
+        del _announcements[:-20]          # never pile up if nobody collects them
 
 
 def _alert(text: str):
@@ -119,6 +128,16 @@ def health():
     })
 
 
+@app.get("/api/announcements")
+def announcements():
+    """Hand over (and clear) what the rules want PIPER to say. Ones older than
+    2 minutes are dropped: a stale stove warning is worse than none."""
+    with _announce_lock:
+        fresh = [a for a in _announcements if time.time() - a["ts"] < 120]
+        _announcements.clear()
+    return jsonify({"say": [a["text"] for a in fresh]})
+
+
 @app.get("/api/state")
 def state():
     return jsonify(home.snapshot())
@@ -136,7 +155,8 @@ def utterance():
 
     req_id = uuid.uuid4().hex[:8]
     with _pipeline_lock:
-        result = pipeline.process(text, home, diary, source="voice")
+        result = pipeline.process(text, home, diary, source="voice",
+                                  remember=bool(body.get("remember", True)))
 
     t = result["timing_ms"]
     log.info("[%s] %s: %r -> %r  (llm %.0f ms, mqtt %.0f ms)",

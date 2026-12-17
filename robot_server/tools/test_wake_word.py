@@ -2,16 +2,18 @@ r"""
 Check the wake-word model (openWakeWord) on its own.
 
 Live, with the robot's ESP32 mic:
-    python test_wake_word.py
+    python tools\test_wake_word.py
 Say the wake phrase from different distances; it prints the score live
 and "WAKE" each time it would wake. Ctrl+C to stop.
 
 On saved recordings (no ESP32 needed):
-    python test_wake_word.py range_test
+    python tools\test_wake_word.py range_test
 Prints each file's highest score, e.g. to check a TV recording never wakes it.
 
 Close run_piper.py first (only one program can receive the ESP32 audio).
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 
 import sys
 import time

@@ -1,5 +1,7 @@
 import time
-from chatbot.gemini_service import clean_reply, stream_gemini
+import traceback
+from chatbot.gemini_service import clean_reply, note_said, stream_gemini
+from services import reminder_service
 from services.memory_service import describe_memory
 from services.piper_service import (
     describe_speaker,
@@ -7,11 +9,12 @@ from services.piper_service import (
     split_sentences,
     wait_until_done,
 )
-from config import WAKE_ENGINE
+from config import CAREGIVER_PAGE, WAKE_ENGINE
 from services.whisper_service import (
     describe_mic,
     extract_wake_word_command,
     listen,
+    warm_up,
     wait_for_wake_word,
 )
 
@@ -110,20 +113,59 @@ def stream_response(user_message):
 # Seconds of silence before the wake word is required again
 WAKE_TIMEOUT = 60
 
-try:
-    print(f"Microphone: {describe_mic()}")
-    print(f"Speaker   : {describe_speaker()}")
-    print(f"Memory    : {describe_memory()}")
-    print(f'Wake word: "{WAKE_PHRASE}" ({WAKE_ENGINE})')
-    print(f'Say "{WAKE_PHRASE}" to start a conversation.')
+# Errors in a row (with no pause between) before giving up, so that
+# start_piper.bat restarts PIPER from scratch
+MAX_ERRORS = 5
+ERROR_WAIT = 3          # seconds before listening again after an error
+ERROR_RESET = 120       # running this long without an error clears the count
+
+
+def report_error(error):
+    """Log an error in full. "| " keeps the status window from calling it a crash."""
+    print(f"\n[PIPER ERROR] {type(error).__name__}: {error}")
+    for line in "".join(traceback.format_exception(error)).splitlines():
+        print(f"| {line}")
+
+
+def respond(user):
+    """Answer the user. One bad reply must not stop PIPER."""
+    try:
+        stream_response(user)
+    except Exception as e:
+        report_error(e)
+    # Don't record Piper's own voice as the next user turn
+    wait_until_done()
+
+
+def remind():
+    """Speak the reminders that are due. True if there were any."""
+    lines = reminder_service.take()
+    for line in lines:
+        print(f"\nReminder: {line}")
+        speak(line)
+        note_said(line)
+    wait_until_done()
+    return bool(lines)
+
+
+def conversation():
+    """Listen and reply until the user says exit."""
     awake = False
     last_activity = 0.0
 
     while True:
+        # Checked between recordings, so PIPER never records its own reminder.
+        # It stays awake afterwards, so "I've taken it" needs no wake word.
+        if reminder_service.due() and remind():
+            awake = True
+            last_activity = time.monotonic()
+
         if WAKE_ENGINE == "openwakeword":
             if not awake:
                 print(f'Waiting for wake word: {WAKE_PHRASE}.')
-                score = wait_for_wake_word()
+                score = wait_for_wake_word(interrupt=reminder_service.due)
+                if score is None:
+                    continue
                 print(f"Wake word heard (score {score:.2f}). Listening for your command.")
                 awake = True
                 last_activity = time.monotonic()
@@ -142,8 +184,7 @@ try:
             if user.strip().lower() in {"exit", "quit"}:
                 break
 
-            stream_response(user)
-            wait_until_done()
+            respond(user)
             last_activity = time.monotonic()
             continue
 
@@ -185,10 +226,46 @@ try:
                 continue
             user = command
 
-        stream_response(user)
-        # Don't record Piper's own voice as the next user turn
-        wait_until_done()
+        respond(user)
         last_activity = time.monotonic()
+
+
+try:
+    print(f"Microphone: {describe_mic()}")
+    print(f"Speaker   : {describe_speaker()}")
+    print(f"Memory    : {describe_memory()}")
+    try:
+        from services import cloud_sync, memory_service
+        if memory_service.available():
+            print(f"Cloud     : {cloud_sync.start(memory_service.memory)}")
+    except Exception as e:                        # the website must never stop PIPER
+        print(f"Cloud     : off ({e})")
+    if CAREGIVER_PAGE:
+        try:
+            from caregiver_page import start_in_background
+            print(f"Caregiver : {start_in_background()}")
+        except Exception as e:                    # the page must never stop PIPER
+            print(f"Caregiver : not started ({e})")
+    print(f"Reminders : {reminder_service.describe()}")
+    from services import house_service
+    print(f"House     : {house_service.describe()}")
+    print(f'Wake word: "{WAKE_PHRASE}" ({WAKE_ENGINE})')
+    print(f'Say "{WAKE_PHRASE}" to start a conversation.')
+    warm_up()
+
+    errors = 0
+    while True:
+        started = time.monotonic()
+        try:
+            conversation()
+            break                       # the user said exit
+        except Exception as e:
+            report_error(e)
+            errors = 1 if time.monotonic() - started > ERROR_RESET else errors + 1
+            if errors >= MAX_ERRORS:
+                print("Too many errors in a row - stopping.")
+                raise
+            time.sleep(ERROR_WAIT)
 
 except KeyboardInterrupt:
     print("\nVoice chat stopped.")

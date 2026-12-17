@@ -1,1 +1,31 @@
 time,condition,distance_m,try,room_noise_dbfs,detected,passes_noise_check,reason,speech_dbfs,above_noise_db,speech_share,seconds,heard,confidence,word_accuracy,file
+2026-12-11T18:27:40,quiet room,0.5,1,-43.3,yes,yes,,-32.1,11.5,0.88,3.5,"Hey Jarvis, what's the weather like today?",0.96,1.0,range_test\quiet_room\0.5m_try1.wav
+2026-12-11T18:27:53,quiet room,0.5,2,-43.3,yes,yes,,-28.9,13.9,0.88,3.3,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\quiet_room\0.5m_try2.wav
+2026-12-11T18:28:14,quiet room,1.0,1,-43.3,yes,yes,,-32.0,10.3,0.88,3.3,Hey Jarvis what's the weather like today?,0.75,1.0,range_test\quiet_room\1m_try1.wav
+2026-12-11T18:28:25,quiet room,1.0,2,-43.3,yes,yes,,-27.5,14.9,0.77,3.8,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\quiet_room\1m_try2.wav
+2026-12-11T18:28:41,quiet room,2.0,1,-43.3,yes,yes,,-29.7,10.4,0.67,3.4,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\quiet_room\2m_try1.wav
+2026-12-11T18:28:51,quiet room,2.0,2,-43.3,yes,yes,,-35.8,3.4,0.83,3.1,"Hey Jarvis, what's the letter like today?",0.9,0.86,range_test\quiet_room\2m_try2.wav
+2026-12-11T18:29:03,quiet room,3.0,1,-43.3,yes,yes,,-31.3,9.7,0.78,3.2,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\quiet_room\3m_try1.wav
+2026-12-11T18:29:14,quiet room,3.0,2,-43.3,yes,yes,,-28.1,12.0,0.74,3.4,"Hey Jarvis, what's the weather left today?",0.85,0.86,range_test\quiet_room\3m_try2.wav
+2026-12-11T18:29:27,quiet room,4.0,1,-43.3,yes,yes,,-26.8,16.0,0.7,3.9,"Hey Jarvis, what's the weather like today?",0.9,1.0,range_test\quiet_room\4m_try1.wav
+2026-12-11T18:29:39,quiet room,4.0,2,-43.3,yes,yes,,-32.0,11.5,0.77,3.5,"Hey Jarvis, what's the weather like today?",0.93,1.0,range_test\quiet_room\4m_try2.wav
+2026-12-11T18:30:32,fan on,0.5,1,-44.3,yes,yes,,-28.4,15.9,0.9,3.2,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\fan_on\0.5m_try1.wav
+2026-12-11T18:30:43,fan on,0.5,2,-44.3,yes,yes,,-32.8,11.7,0.63,4.3,"Hey Jarvis, what's the weather like today?",0.94,1.0,range_test\fan_on\0.5m_try2.wav
+2026-12-11T18:30:54,fan on,1.0,1,-44.3,yes,yes,,-33.7,12.1,0.8,3.2,"Hey Jarvis, what's the weather like today?",0.91,1.0,range_test\fan_on\1m_try1.wav
+2026-12-11T18:31:05,fan on,1.0,2,-44.3,yes,yes,,-28.8,17.3,0.63,4.2,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\fan_on\1m_try2.wav
+2026-12-11T18:31:20,fan on,2.0,1,-44.3,yes,yes,,-25.7,19.8,0.46,2.3,"Hey Jarvis, what's the weather like?",0.86,0.86,range_test\fan_on\2m_try1.wav
+2026-12-11T18:31:32,fan on,2.0,2,-44.3,yes,yes,,-25.5,14.1,0.71,3.4,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\fan_on\2m_try2.wav
+2026-12-11T18:31:44,fan on,3.0,1,-44.3,yes,yes,,-29.2,13.2,0.66,3.8,"Hey Jarvis, what's the weather like today?",0.94,1.0,range_test\fan_on\3m_try1.wav
+2026-12-11T18:31:55,fan on,3.0,2,-44.3,yes,yes,,-26.0,18.3,0.74,3.6,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\fan_on\3m_try2.wav
+2026-12-11T18:32:06,fan on,4.0,1,-44.3,yes,yes,,-26.7,12.7,0.7,3.1,"Hey Jarvis, what's the weather like today?",0.89,1.0,range_test\fan_on\4m_try1.wav
+2026-12-11T18:32:19,fan on,4.0,2,-44.3,yes,yes,,-27.7,12.4,0.66,3.5,"Hey Jarvis, what's the weather like today?",0.95,1.0,range_test\fan_on\4m_try2.wav
+2026-12-11T18:33:53,TV on,0.5,1,-45.2,yes,yes,,-27.9,16.3,0.77,4.9,"Hey Jarvis, what's the weather like today?",0.73,1.0,range_test\TV_on\0.5m_try1.wav
+2026-12-11T18:34:06,TV on,0.5,2,-45.2,yes,yes,,-27.5,13.2,0.67,4.9,"Hey Jarvis, what's the weather like today?",0.92,1.0,range_test\TV_on\0.5m_try2.wav
+2026-12-11T18:34:17,TV on,1.0,1,-45.2,yes,yes,,-28.6,11.8,0.77,4.1,"Hey Jarvis, what's the weather like today?",0.93,1.0,range_test\TV_on\1m_try1.wav
+2026-12-11T18:34:28,TV on,1.0,2,-45.2,yes,yes,,-30.2,10.1,0.73,4.1,"Hey Jarvis, that's the weather I'd like to do.",0.91,0.43,range_test\TV_on\1m_try2.wav
+2026-12-11T18:34:43,TV on,2.0,1,-45.2,yes,yes,,-28.4,11.2,0.73,4.9,"Hey Jarvis, what's the weather like today? Yee-bye.",0.71,0.71,range_test\TV_on\2m_try1.wav
+2026-12-11T18:35:05,TV on,2.0,2,-45.2,yes,yes,,-30.7,10.4,0.51,14.0,"Hey Jarvis, what's the weather like today?",0.87,1.0,range_test\TV_on\2m_try2.wav
+2026-12-11T18:35:18,TV on,3.0,1,-45.2,yes,yes,,-28.7,11.2,0.51,7.2,"Hey Jarvis, that's the weather like today.",0.85,0.86,range_test\TV_on\3m_try1.wav
+2026-12-11T18:35:30,TV on,3.0,2,-45.2,yes,yes,,-28.2,11.7,0.61,4.3,"Hey Jarvis, what's the weather like today?",0.9,1.0,range_test\TV_on\3m_try2.wav
+2026-12-11T18:35:41,TV on,4.0,1,-45.2,yes,yes,,-28.7,9.9,0.84,3.4,"Hey Jarvis, that's the weather night today.",0.88,0.71,range_test\TV_on\4m_try1.wav
+2026-12-11T18:35:52,TV on,4.0,2,-45.2,yes,yes,,-28.8,13.7,0.78,3.5,"Hey Jarvis, what's the weather like today?",0.94,1.0,range_test\TV_on\4m_try2.wav

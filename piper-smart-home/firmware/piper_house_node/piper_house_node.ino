@@ -21,7 +21,10 @@
  *   GPIO 18 -> kitchen light       (LED)
  *   GPIO 25 -> fan                 (SG90 360-degree continuous servo: spins the fan blades)
  *   GPIO 33 -> stove indicator     (RED LED / relay IN3)
- *   GPIO 14 <- occupancy input     (PIR OUT, or a pushbutton to 3V3 for testing)
+ *   GPIO 14 <- kitchen presence    (FC-51 IR obstacle sensor OUT; VCC -> 3V3, GND)
+ *              FC-51 OUT goes LOW when it sees something. Turn the blue
+ *              potentiometer on the sensor to set how far it sees (its LED
+ *              lights when it detects). Serial Monitor prints [IR  ] lines.
  *   GPIO 32 <- stove knob           (push button to GND, internal pull-up)
  *              The ONLY way to switch the stove ON. Publishes source "manual",
  *              so the backend writes it in the diary.
@@ -91,6 +94,22 @@ Device devices[] = {
 const uint8_t DEVICE_COUNT = sizeof(devices) / sizeof(devices[0]);
 
 const uint8_t PIN_OCCUPANCY = 14;
+
+// --- Kitchen presence (FC-51) ---------------------------------------------
+const bool     PRESENCE_ACTIVE_LOW = true;    // FC-51: LOW = something in front of it
+const uint32_t PRESENCE_HOLD_MS    = 15000;   // "occupied" lasts 15 s after the last sighting
+// Topic name kept as before so the backend rules need no change.
+const char    *OCCUPANCY_SENSOR_ID = "living_occupancy";
+
+// --- Stove safety ON THE BOARD (works with no Wi-Fi and no laptop) ---------
+// "Unattended" = stove on AND nobody seen by the IR sensor (after the hold).
+// The backend warns and switches off first (it can speak, log the diary and
+// send Telegram). This board-level cut-off is the backstop if the laptop or
+// Wi-Fi is down, so set it a little LATER than the backend's cut-off.
+//   Demo / test : backend 60 s  -> board 75 s
+//   Real use    : backend 1200 s (20 min) -> board 1260 s
+const uint32_t STOVE_LOCAL_CUTOFF_S = 75;
+const uint32_t STOVE_TIMER_PUB_MS   = 5000;   // how often the timers are sent
 const uint8_t PIN_STOVE_KNOB = 32;     // push button -> GND
 const uint32_t KNOB_DEBOUNCE_MS = 50;
 const uint8_t PIN_HEARTBEAT = 2;
@@ -122,6 +141,9 @@ char topicCmdWildcard[64];
 char topicAvailability[64];
 
 bool     lastOccupancy      = false;
+bool     occupied           = false;  // held presence (see PRESENCE_HOLD_MS)
+bool     irSeenLast         = false;  // raw sensor, for the [IR  ] debug print
+uint32_t lastSeenAt         = 0;      // millis() of the last IR sighting, 0 = never
 uint32_t lastOccupancyPub   = 0;
 uint32_t stoveOnSince       = 0;      // millis() when the stove went on, 0 = off
 uint32_t lastStoveTimerPub  = 0;
@@ -272,6 +294,44 @@ void handleStoveKnob(uint32_t now) {
 }
 
 // ===========================================================================
+// 4c. KITCHEN PRESENCE + STOVE SAFETY (run every loop, network or not)
+// ===========================================================================
+
+void updatePresence(uint32_t now) {
+  bool raw  = digitalRead(PIN_OCCUPANCY);
+  bool seen = PRESENCE_ACTIVE_LOW ? (raw == LOW) : (raw == HIGH);
+  if (seen != irSeenLast) {
+    irSeenLast = seen;
+    Serial.printf("[IR  ] %s\n", seen ? "someone/something seen" : "clear");
+  }
+  if (seen) lastSeenAt = now;
+  occupied = seen || (lastSeenAt != 0 && now - lastSeenAt < PRESENCE_HOLD_MS);
+}
+
+// Seconds the stove has been on with nobody in the kitchen (0 if off or attended).
+uint32_t stoveUnattendedS(uint32_t now) {
+  if (!stoveOnSince || occupied) return 0;
+  uint32_t start = stoveOnSince;
+  if (lastSeenAt != 0 && lastSeenAt + PRESENCE_HOLD_MS > start) start = lastSeenAt + PRESENCE_HOLD_MS;
+  return now > start ? (now - start) / 1000 : 0;
+}
+
+void stoveSafety(uint32_t now) {
+  Device *d = findDevice("stove");
+  if (!d || !d->state) return;
+  uint32_t alone = stoveUnattendedS(now);
+  if (alone < STOVE_LOCAL_CUTOFF_S) return;
+  d->state = false;
+  strncpy(d->reqId,  "auto", sizeof(d->reqId) - 1);
+  strncpy(d->source, "auto", sizeof(d->source) - 1);
+  applyOutput(d);
+  stoveOnSince = 0;
+  Serial.printf("[SAFE] stove switched OFF by the board: unattended %lu s\n",
+                (unsigned long)alone);
+  if (mqtt.connected()) publishState(d);   // else re-published on reconnect
+}
+
+// ===========================================================================
 // 5. COMMAND HANDLING
 // ===========================================================================
 
@@ -362,7 +422,11 @@ void connectWiFi() {
   uint32_t start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
     // keep the stove knob working while we wait for Wi-Fi
-    for (int i = 0; i < 30; i++) { handleStoveKnob(millis()); updateFan(millis()); delay(10); }
+    for (int i = 0; i < 30; i++) {
+      uint32_t t = millis();
+      handleStoveKnob(t); updateFan(t); updatePresence(t); stoveSafety(t);
+      delay(10);
+    }
     Serial.print('.');
   }
   if (WiFi.status() == WL_CONNECTED) {
@@ -419,7 +483,7 @@ void setup() {
   Serial.println("\n=== PIPER smart home node ===");
 
   pinMode(PIN_HEARTBEAT, OUTPUT);
-  pinMode(PIN_OCCUPANCY, INPUT);          // use INPUT_PULLDOWN with a button
+  pinMode(PIN_OCCUPANCY, INPUT);          // FC-51 has its own pull-up on OUT
   pinMode(PIN_STOVE_KNOB, INPUT_PULLUP);
 
   for (uint8_t i = 0; i < DEVICE_COUNT; i++) {
@@ -445,6 +509,8 @@ void setup() {
 void loop() {
   handleStoveKnob(millis());     // first, so the knob works with no network
   updateFan(millis());           // keep the fan running even while reconnecting
+  updatePresence(millis());      // kitchen IR sensor
+  stoveSafety(millis());         // board-level stove cut-off, even with no network
 
   if (WiFi.status() != WL_CONNECTED) {
     digitalWrite(PIN_HEARTBEAT, LOW);
@@ -459,24 +525,33 @@ void loop() {
 
   uint32_t now = millis();
 
-  // --- occupancy: publish on change, and a keep-alive every 30 s -----------
-  bool occ = digitalRead(PIN_OCCUPANCY);
-  if (occ != lastOccupancy || now - lastOccupancyPub > 30000) {
-    lastOccupancy = occ;
+  // --- presence (held 15 s): publish on change, and a keep-alive every 30 s --
+  if (occupied != lastOccupancy || now - lastOccupancyPub > 30000) {
+    lastOccupancy = occupied;
     lastOccupancyPub = now;
     JsonDocument doc;
-    doc["value"] = occ;
+    doc["value"] = occupied;
     doc["ts"] = now / 1000;
-    publishSensor("living_occupancy", doc);
-    Serial.printf("[SENS] occupancy = %s\n", occ ? "true" : "false");
+    publishSensor(OCCUPANCY_SENSOR_ID, doc);
+    Serial.printf("[SENS] occupancy = %s\n", occupied ? "true" : "false");
   }
 
-  // --- stove-on timer: the backend's unattended-stove rule feeds on this ---
-  if (now - lastStoveTimerPub > 10000) {
+  // --- stove timers: the backend's unattended-stove rule feeds on these ----
+  if (now - lastStoveTimerPub > STOVE_TIMER_PUB_MS) {
     lastStoveTimerPub = now;
     JsonDocument doc;
     doc["value"] = stoveOnSince ? (now - stoveOnSince) / 1000 : 0;
     doc["ts"] = now / 1000;
     publishSensor("stove_on_seconds", doc);
+    JsonDocument alone;
+    alone["value"] = stoveUnattendedS(now);
+    alone["ts"] = now / 1000;
+    publishSensor("stove_unattended_seconds", alone);
+    if (stoveOnSince) {
+      Serial.printf("[STOVE] on %lu s, unattended %lu s (board cut-off at %lu s)\n",
+                    (unsigned long)((now - stoveOnSince) / 1000),
+                    (unsigned long)stoveUnattendedS(now),
+                    (unsigned long)STOVE_LOCAL_CUTOFF_S);
+    }
   }
 }

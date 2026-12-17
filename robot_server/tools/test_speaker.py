@@ -2,8 +2,8 @@
 Speaker test - checks the robot's speaker path one step at a time,
 so a silent speaker can be narrowed down to Wi-Fi, wiring or Piper.
 
-    python test_speaker.py            # ESP32 / MAX98357A speaker
-    python test_speaker.py --local    # this PC's speaker (sanity check)
+    python tools\test_speaker.py            # ESP32 / MAX98357A speaker
+    python tools\test_speaker.py --local    # this PC's speaker (sanity check)
 
 Steps:
   1. Open the speaker port and wait for the ESP32 to connect.
@@ -14,6 +14,8 @@ Steps:
 Each step prints PASS/FAIL. The ESP32's Serial Monitor (115200 baud)
 should print "[speaker] played ... s" for every clip it plays.
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 
 import argparse
 import os

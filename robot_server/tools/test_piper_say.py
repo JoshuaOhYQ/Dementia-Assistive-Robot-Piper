@@ -4,12 +4,14 @@ Test Piper on the laptop speaker - no ESP32 needed.
 Uses the robot's real text-to-speech code (services/piper_service.py):
 the same voice and the same text clean-up, played on this laptop.
 
-    python test_piper_say.py                       # type sentences, Enter to hear them
-    python test_piper_say.py "Good morning, did you sleep well?"
-    python test_piper_say.py --save hello.wav "Hello there"
+    python tools\test_piper_say.py                       # type sentences, Enter to hear them
+    python tools\test_piper_say.py "Good morning, did you sleep well?"
+    python tools\test_piper_say.py --save hello.wav "Hello there"
 
 Type 'quit' or press Ctrl+C to stop.
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 
 import argparse
 import os

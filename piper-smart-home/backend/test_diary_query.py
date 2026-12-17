@@ -248,5 +248,94 @@ class TestRouting(Base):
         self.assertIn("was turned on", r["speech"])
 
 
+# ---------------------------------------------------------------------------
+class TestRealGeminiMisses(Base):
+    """Cases the real Gemini got wrong in chat_eval on 17 Dec 2026."""
+
+    def seed_notes(self):
+        self.diary.log("breakfast", "porridge", "conversation", ts=ts_at(self.today, 8, 50))
+        self.diary.log("visitor", "daughter Mei came", "conversation",
+                       ts=ts_at(self.today, 0, 30))
+
+    def test_40_evening_medicine_never_counts_the_morning_dose(self):
+        self.diary.log("medicine", "taken", "voice", ts=ts_at(self.today, 0, 15))
+        self.fake_gemini({"speech": "Let me check.", "commands": [],
+                          "query": {"kind": "medication", "window": "today"}})
+        r = self.say("did I take my evening medicine?")
+        self.assertIn("don't have a note", r["speech"])
+        self.assertNotIn("Yes", r["speech"])
+        self.assertEqual(r["query"]["window"], "this_evening")
+
+    def test_41_named_unsupported_time_beats_today(self):
+        self.fake_gemini({"speech": "Let me check.", "commands": [],
+                          "query": {"kind": "medication", "window": "today"}})
+        r = self.say("did I take my pills last week?")
+        self.assertEqual(r["speech"], diary_query.NOT_ALLOWED_WINDOW)
+
+    def test_42_model_window_kept_when_person_names_none(self):
+        self.fake_gemini({"speech": "Let me check.", "commands": [],
+                          "query": {"kind": "medication", "window": "yesterday"}})
+        r = self.say("have I had my pills?")
+        self.assertEqual(r["query"]["window"], "yesterday")
+
+    def test_43_note_with_off_menu_thing_is_answered(self):
+        self.seed_notes()
+        self.fake_gemini({"speech": "Let me check.", "commands": [],
+                          "query": {"kind": "note", "window": "today", "thing": "breakfast"}})
+        r = self.say("what did I have for breakfast?")
+        self.assertIn("porridge", r["speech"])
+        self.assertNotIn("Mei", r["speech"])
+
+    def test_44_note_about_something_never_noted_is_not_padded(self):
+        self.seed_notes()
+        for q in ("did I lock the front door?", "did I feed the cat?"):
+            self.fake_gemini({"speech": "Let me check.", "commands": [],
+                              "query": {"kind": "note", "window": "today"}})
+            r = self.say(q)
+            self.assertEqual(r["speech"], diary_query.NO_NOTE_ABOUT, q)
+            self.assertTrue(r["rejected"][0].startswith("QUERY"), q)
+
+    def test_45_visit_finds_visitor_and_vague_question_lists_all(self):
+        self.seed_notes()
+        self.fake_gemini({"speech": "Let me check.", "commands": [],
+                          "query": {"kind": "note", "window": "today"}})
+        self.assertIn("Mei", self.say("did anyone visit me today?")["speech"])
+        r = self.say("what did I do today?")
+        self.assertIn("porridge", r["speech"])
+        self.assertIn("Mei", r["speech"])
+
+    def test_47_unnamed_light_covers_every_light_not_the_fan(self):
+        self.diary.log("bedroom_light", "on (ok)", "voice", ts=ts_at(self.today, 0, 5))
+        self.diary.log("living_light", "on (failed)", "voice", ts=ts_at(self.today, 0, 6))
+        self.diary.log("fan", "set (ok)", "voice", ts=ts_at(self.today, 0, 7))
+        self.fake_gemini({"speech": "Let me check.", "commands": [],
+                          "query": {"kind": "device", "window": "today"}})
+        r = self.say("did I switch off the light?")
+        self.assertIn("bedroom light", r["speech"])
+        self.assertIn("living room light", r["speech"])
+        self.assertNotIn("fan", r["speech"])
+
+    def test_48_busy_gemini_is_tried_again(self):
+        calls = []
+
+        class Busy:
+            def ask(self, system_prompt, user_text):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise RuntimeError("503 UNAVAILABLE. high demand")
+                return '{"speech": "Hello.", "commands": []}'
+        saved, gemini_client._model = gemini_client._model, Busy()
+        gemini_client.ask = self._real_ask
+        try:
+            self.assertIn("Hello", gemini_client.ask("p", "hi"))
+            self.assertEqual(len(calls), 2)
+        finally:
+            gemini_client._model = saved
+
+    def test_46_topic_words(self):
+        self.assertEqual(diary_query.topic_words("did I feed the cat?"), ["feed", "cat"])
+        self.assertEqual(diary_query.topic_words("what did I do this morning?"), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

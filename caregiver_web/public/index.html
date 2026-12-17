@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>PIPER Caregiver</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head><body data-tab="today">
+
+<header><div class="bar"><div class="brand">PIPER<span>Caregiver</span></div>
+<nav class="desk"><a href="#calendarCard">Calendar</a><a href="#formCard">Add</a><a href="#routineCard">Routine</a><a href="#notesCard">Notes</a></nav>
+<div class="me"><span id="who" class="muted"></span><button class="ghost sm" data-signout>Sign out</button></div></div></header>
+
+<main>
+<section id="loading" class="center"><p class="muted">Loading…</p></section>
+
+<section id="signin" class="center" hidden><div class="card narrow"><div class="body">
+<h1>PIPER Caregiver</h1><p class="muted">Sign in with the Google account your family added.</p>
+<button id="signinBtn" class="wide">Sign in with Google</button></div></div></section>
+
+<section id="denied" class="center" hidden><div class="card narrow"><div class="body">
+<h1>No access yet</h1><p><b id="deniedEmail"></b> is not on PIPER's family list.</p>
+<p class="muted">Ask the family member who set up PIPER to add this email under Family access.</p>
+<button class="ghost wide" data-signout>Use another account</button></div></div></section>
+
+<section id="main" hidden>
+<div class="grid">
+  <div class="card" id="calendarCard" data-tabs="calendar"><div class="head"><h2>Calendar</h2>
+    <div class="calnav"><button class="ghost sm" id="prev" aria-label="Previous month">&lsaquo;</button><b id="monthName"></b>
+    <button class="ghost sm" id="next" aria-label="Next month">&rsaquo;</button><button class="ghost sm" id="todayBtn">Today</button></div></div>
+    <div class="body"><div id="calendar"></div>
+    <div class="legend"><span><i class="ev"></i>Appointment</span><span><i class="rt"></i>Repeating activity</span><span><i class="md"></i>Medicine</span></div></div></div>
+  <div class="side">
+    <div class="card" data-tabs="today calendar"><div class="head"><h2 id="dayTitle"></h2></div>
+      <div id="dayList"></div><div class="body"><button id="addHere">Add to this date</button></div></div>
+    <div class="card" data-tabs="today"><div class="head"><h2>Upcoming appointments</h2></div><div id="upcoming"></div></div>
+  </div>
+</div>
+
+<div class="card" id="formCard" data-tabs="add"><div class="head"><h2 id="formTitle">Add to schedule</h2></div><div class="body">
+<form id="form" autocomplete="off">
+  <div class="row"><div><label>Type</label><div class="seg">
+    <label><input type="radio" name="kind" value="activity">Appointment / activity</label>
+    <label><input type="radio" name="kind" value="medicine">Medicine</label></div></div>
+  <div><label for="f_name">Name</label><input type="text" id="f_name" name="name" required placeholder="e.g. Eye doctor, Metformin"></div></div>
+  <label>How often</label><div class="seg">
+    <label><input type="radio" name="repeat" value="once">One date</label>
+    <label><input type="radio" name="repeat" value="weekly">Repeats</label></div>
+  <div class="once-only"><label for="f_date">Date</label><input type="date" id="f_date" name="date"></div>
+  <div class="repeat-only"><label>Days <span class="muted">(none = every day)</span></label><div class="days">
+    <label><input type="checkbox" name="days" value="Mon">Mon</label><label><input type="checkbox" name="days" value="Tue">Tue</label>
+    <label><input type="checkbox" name="days" value="Wed">Wed</label><label><input type="checkbox" name="days" value="Thu">Thu</label>
+    <label><input type="checkbox" name="days" value="Fri">Fri</label><label><input type="checkbox" name="days" value="Sat">Sat</label>
+    <label><input type="checkbox" name="days" value="Sun">Sun</label></div></div>
+  <div class="row"><div><label for="f_times">Time</label><input type="text" id="f_times" name="times" required placeholder="e.g. 10:30am or 8am, 8pm"></div>
+  <div><label for="f_dose">Dose</label><input type="text" id="f_dose" name="dose" placeholder="e.g. 500 mg, 1 tablet"></div></div>
+  <label for="f_ins">Instructions</label><input type="text" id="f_ins" name="instructions" placeholder="e.g. after food, bring glasses">
+  <div class="actions"><button type="submit">Save</button><button type="button" class="ghost" id="cancelBtn" hidden>Cancel</button>
+  <button type="button" class="danger" id="removeBtn" hidden>Remove</button></div>
+</form></div></div>
+
+<div class="card" id="routineCard" data-tabs="more"><div class="head"><h2>Daily and weekly routine</h2></div><div id="routine"></div></div>
+
+<div class="card" id="notesCard" data-tabs="notes"><div class="head"><h2>Notes</h2></div>
+  <div class="body"><form id="noteForm" class="inline-form"><input type="text" id="noteText" maxlength="300" placeholder="e.g. Her daughter Mei visits on Sundays" aria-label="New note"><button>Add</button></form></div>
+  <div id="notes"></div></div>
+
+<div class="card" id="familyCard" data-tabs="more" hidden><div class="head"><h2>Family access</h2></div>
+  <div class="body"><form id="memberForm" class="inline-form"><input type="email" id="memberEmail" placeholder="Google account email" aria-label="Email to add"><button>Add</button></form>
+  <p class="muted">Only people on this list can sign in.</p></div><div id="members"></div></div>
+
+<div class="card mobile-only" data-tabs="more"><div class="body"><button class="ghost wide" data-signout>Sign out</button></div></div>
+</section>
+</main>
+
+<nav class="tabs" aria-label="Sections">
+<button data-tab="today"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Today</button>
+<button data-tab="calendar"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</button>
+<button data-tab="add"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Add</button>
+<button data-tab="notes"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>Notes</button>
+<button data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button>
+</nav>
+<div id="toast" role="status"></div>
+</body></html>

@@ -28,7 +28,13 @@
      (no password): join it with your phone and pick your Wi-Fi on the
      page that opens (or go to 192.168.4.1). It is remembered. Hold BOOT
      while pressing EN/RESET to change it later.
-  3. The blue LED (GPIO 2) is on while audio is streaming.
+  3. The blue LED (GPIO 2) shows how far the robot got:
+       fast blink (4x a second)  setup page is open (join "PIPER-Setup")
+       slow blink (1x a second)  joining Wi-Fi
+       double blink, pause       Wi-Fi OK, but the laptop is not reached
+                                 (PIPER not running, wrong IP, firewall)
+       on, short dip every 2 s   mic connected, speaker link not yet
+       solid on                  mic and speaker both connected - ready
 
   If the network blocks mDNS (some campus networks do), the sketch uses
   the laptop IP typed on the setup page (or SERVER_IP_FALLBACK below).
@@ -41,8 +47,13 @@
     INMP441     VDD -> 3V3   GND -> GND   L/R -> GND
                 SCK -> G19   WS  -> G4    SD  -> G34
 
-    MAX98357A   VIN -> 5V    GND -> GND
-                BCLK -> G22  LRC -> G15   DIN -> G23
+    GF1002      5V  -> 5V    GND -> GND          (PAM8403, analog input)
+    (PAM8403)   L   -> D25   G   -> GND          R -> not connected
+                L+ / L- -> speaker. Never connect L- to GND.
+                Start with its volume knob low: the DAC signal is strong.
+
+  The speaker is driven by the ESP32's built-in 8-bit DAC on D25.
+  The DAC borrows I2S unit 0, so the mic uses I2S unit 1.
 */
 
 #include <WiFi.h>
@@ -52,6 +63,7 @@
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <freertos/stream_buffer.h>
+#include "driver/dac_continuous.h"
 // Wi-Fi is set from a phone on the setup page (like the Instructables
 // project), not in the code. secrets.h is no longer used.
 
@@ -75,7 +87,7 @@ const char *SERVER_HOSTNAME = "piper-server";   // = MDNS_HOSTNAME in config.py,
 // IP on the phone hotspot "Obsidian" - the phone may hand out a new one
 // another day (run ipconfig). On the laptop's own Windows Mobile Hotspot
 // it would always be 192.168.137.1.
-const char *SERVER_IP_FALLBACK = "10.196.198.58";
+const char *SERVER_IP_FALLBACK = "172.18.237.58";
 const char *ESP32_HOSTNAME = "piper-esp32";     // this board's own mDNS name
 const uint16_t MIC_PORT = 5001;
 const uint16_t SPEAKER_PORT = 5002;
@@ -85,18 +97,16 @@ const uint16_t SPEAKER_PORT = 5002;
 #define I2S_WS  4
 #define I2S_SD  34
 
-// ---- Amplifier pins (MAX98357A) ----
-#define AMP_BCLK 22
-#define AMP_LRC  15
-#define AMP_DIN  23
+// ---- Amplifier (GF1002 / PAM8403): built-in DAC channel 0 = D25 ----
+#define SPEAKER_VOLUME 0.8f   // 0.0 - 1.0. Lower this (or the knob) if it distorts
 
 #define STATUS_LED  2
 #define SAMPLE_RATE 16000
 #define CHUNK       512  // 32 ms per packet - the size Silero VAD wants
-#define GAIN_SHIFT  14   // 16 = no gain, 14 = 4x louder, 13 = 8x. Raise the number if "peak" hits 100 %
+#define GAIN_SHIFT  16   // 16 = no gain, 14 = 4x louder, 13 = 8x. Raise the number if "peak" hits 100 %
 
 // Piper's own rate; every clip carries its real rate in the header,
-// so this is only what the amplifier idles at.
+// so this is only what the DAC starts at.
 #define AMP_START_RATE 22050
 
 #define PLAY_CHUNK       512    // bytes pulled from the socket per write
@@ -115,8 +125,10 @@ const uint16_t SPEAKER_PORT = 5002;
 // cutting chunks out of every sentence.
 #define MIC_BUFFER_BYTES (SAMPLE_RATE * 2 * 2)   // 2 s of 16-bit audio
 
-I2SClass mic(I2S_NUM_0);
-I2SClass amp(I2S_NUM_1);
+I2SClass mic(I2S_NUM_1);          // unit 0 is taken by the DAC
+dac_continuous_handle_t dac = NULL;
+uint32_t dacRate = 0;
+uint8_t dacBuf[PLAY_CHUNK / sizeof(int16_t)];
 
 WiFiClient micClient;
 WiFiClient speakerClient;
@@ -136,6 +148,40 @@ volatile uint32_t droppedBytes = 0;  // audio lost because the buffer was full
 unsigned long lastReport = 0;
 unsigned long lastMicTry = 0;
 unsigned long lastSpeakerTry = 0;
+
+// ---- Status LED: what the robot is doing, at a glance ----
+enum LedState : uint8_t {
+  LED_OFF,        // starting up
+  LED_SETUP,      // fast blink: setup page open
+  LED_JOINING,    // slow blink: joining Wi-Fi
+  LED_NO_SERVER,  // double blink: Wi-Fi OK, laptop not reached
+  LED_MIC_ONLY,   // on with a short dip: mic linked, speaker not yet
+  LED_READY       // solid: mic and speaker linked
+};
+volatile LedState ledState = LED_OFF;
+
+// Runs on its own so the LED keeps blinking while loop() is blocked
+// joining Wi-Fi, connecting, or playing a clip.
+static void ledTask(void *) {
+  for (;;) {
+    unsigned long t = millis();
+    bool on = false;
+    switch (ledState) {
+      case LED_SETUP:     on = (t / 125) % 2;                 break;
+      case LED_JOINING:   on = (t / 500) % 2;                 break;
+      case LED_NO_SERVER: { unsigned long p = t % 2000;       // blink-blink-pause
+                            on = p < 150 || (p >= 300 && p < 450); } break;
+      case LED_MIC_ONLY:  on = (t % 2000) >= 150;             break;
+      case LED_READY:     on = true;                          break;
+      default:            on = false;                         break;
+    }
+    digitalWrite(STATUS_LED, on);
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+// The state once Wi-Fi is up, from which links are connected.
+static void showLinkState();
 
 // millis() comparisons written so they survive the 49-day rollover
 static inline bool reached(unsigned long deadline) {
@@ -238,11 +284,11 @@ static void runSetupPage() {
   });
   web.begin();
 
+  ledState = LED_SETUP;
   unsigned long until = millis() + SETUP_PAGE_MINUTES * 60000UL;
   while (millis() < until) {
     dns.processNextRequest();
     web.handleClient();
-    digitalWrite(STATUS_LED, (millis() / 250) % 2);   // fast blink = setup mode
     delay(2);
   }
   Serial.println("Setup page timed out - restarting to try the saved Wi-Fi again.");
@@ -264,6 +310,7 @@ void connectWiFi() {
     Serial.println("No Wi-Fi saved yet.");
     runSetupPage();                           // does not return
   }
+  ledState = LED_JOINING;
   Serial.printf("Joining Wi-Fi \"%s\"", wifiSsid.c_str());
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // no power saving: steadier audio
@@ -274,11 +321,10 @@ void connectWiFi() {
       Serial.println("\nCould not join that Wi-Fi.");
       runSetupPage();                         // does not return
     }
-    digitalWrite(STATUS_LED, (millis() / 1000) % 2);  // slow blink = joining
     delay(500);
     Serial.print(".");
   }
-  digitalWrite(STATUS_LED, LOW);
+  ledState = LED_NO_SERVER;
   Serial.printf("\nWi-Fi connected, ESP32 IP %s\n", WiFi.localIP().toString().c_str());
 
   // mDNS has to be running on the ESP32 before it can look names up.
@@ -379,6 +425,53 @@ static bool readExact(WiFiClient &client, uint8_t *dst, size_t need, uint32_t ti
   return true;
 }
 
+// (Re)start the DAC at `rate`. It can't change rate while running.
+static bool dacStart(uint32_t rate) {
+  if (dac != NULL && dacRate == rate) return true;
+  if (dac != NULL) {
+    dac_continuous_disable(dac);
+    dac_continuous_del_channels(dac);
+    dac = NULL;
+  }
+  dac_continuous_config_t cfg = {};
+  cfg.chan_mask = DAC_CHANNEL_MASK_CH0;   // D25
+  cfg.desc_num  = 8;
+  cfg.buf_size  = 1024;
+  cfg.freq_hz   = rate;
+  cfg.offset    = 0;
+  cfg.clk_src   = DAC_DIGI_CLK_SRC_DEFAULT;
+  cfg.chan_mode = DAC_CHANNEL_MODE_SIMUL;
+  if (dac_continuous_new_channels(&cfg, &dac) != ESP_OK) { dac = NULL; return false; }
+  if (dac_continuous_enable(dac) != ESP_OK) {
+    dac_continuous_del_channels(dac);
+    dac = NULL;
+    return false;
+  }
+  dacRate = rate;
+  return true;
+}
+
+// 16-bit audio -> the DAC's 8-bit format (0-255, 128 = silence) on D25.
+static bool dacPlay(const int16_t *in, size_t samples) {
+  for (size_t i = 0; i < samples; i++) {
+    int32_t s = (int32_t)(in[i] * SPEAKER_VOLUME);
+    dacBuf[i] = (uint8_t)((s >> 8) + 128);
+  }
+  size_t loaded = 0;
+  return dac_continuous_write(dac, dacBuf, samples, &loaded, 1000) == ESP_OK;
+}
+
+// A little silence (mid-level) so the speaker doesn't click.
+static void dacSilence(size_t samples) {
+  memset(dacBuf, 128, sizeof(dacBuf));
+  while (samples > 0) {
+    size_t n = samples < sizeof(dacBuf) ? samples : sizeof(dacBuf);
+    size_t loaded = 0;
+    dac_continuous_write(dac, dacBuf, n, &loaded, 1000);
+    samples -= n;
+  }
+}
+
 // One clip: header, audio, then the 0x01 "finished playing" reply.
 static void playClip() {
   uint8_t header[8];
@@ -401,8 +494,8 @@ static void playClip() {
     return;
   }
 
-  if (!amp.configureTX(rate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) {
-    Serial.printf("[speaker] amplifier refused %u Hz.\n", (unsigned)rate);
+  if (!dacStart(rate)) {
+    Serial.printf("[speaker] DAC refused %u Hz.\n", (unsigned)rate);
     speakerClient.stop();
     return;
   }
@@ -424,14 +517,15 @@ static void playClip() {
       firstWrite = millis();
     }
 
-    if (amp.write(playBuf, want) != want) {
-      Serial.println("[speaker] I2S write failed.");
+    if (!dacPlay(playBuf, want / sizeof(int16_t))) {
+      Serial.println("[speaker] DAC write failed.");
       speakerClient.stop();
       return;
     }
 
     remaining -= want;
   }
+  dacSilence(rate / 50);   // 20 ms of quiet after the last word
 
   // write() only queues audio for DMA. Sit out the clip's real length
   // before answering, or the robot starts listening while the end of
@@ -456,8 +550,6 @@ static void ensureMicLink() {
     return;
   }
 
-  digitalWrite(STATUS_LED, LOW);
-
   if (!dueAgain(lastMicTry, RETRY_MS)) {
     return;
   }
@@ -470,13 +562,12 @@ static void ensureMicLink() {
   Serial.printf("Connecting mic to %s:%u ... ", serverIP.toString().c_str(), MIC_PORT);
 
   if (!micClient.connect(serverIP, MIC_PORT, CONNECT_TIMEOUT)) {
-    Serial.println("failed. Is the robot server (python test_chat.py) running?");
+    Serial.println("failed. Is PIPER (python run_piper.py) running on the laptop?");
     return;
   }
 
   micClient.setNoDelay(true);
   Serial.println("connected, streaming.");
-  digitalWrite(STATUS_LED, HIGH);
   clearMic();   // start from fresh audio, not what queued while offline
 }
 
@@ -509,7 +600,6 @@ static void streamMic() {
   if (got > 0 && micClient.write(sendBuf, got) != got) {
     Serial.println("Mic send failed - reconnecting.");
     micClient.stop();
-    digitalWrite(STATUS_LED, LOW);
     return;
   }
 
@@ -528,11 +618,25 @@ static void streamMic() {
   }
 }
 
+static void showLinkState() {
+  if (!micClient.connected())          ledState = LED_NO_SERVER;
+  else if (!speakerClient.connected()) ledState = LED_MIC_ONLY;
+  else                                 ledState = LED_READY;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(500);
   pinMode(STATUS_LED, OUTPUT);
   digitalWrite(STATUS_LED, LOW);
+  xTaskCreatePinnedToCore(ledTask, "led", 2048, NULL, 1, NULL, 0);
+
+  // DAC first: it needs I2S unit 0, so the mic gets unit 1.
+  if (dacStart(AMP_START_RATE)) {
+    dacSilence(AMP_START_RATE / 10);
+  } else {
+    Serial.println("Speaker DAC start FAILED - mic will still work.");
+  }
 
   mic.setPins(I2S_SCK, I2S_WS, -1, I2S_SD);
   if (!mic.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_32BIT,
@@ -541,12 +645,6 @@ void setup() {
     while (true) delay(1000);
   }
 
-  // dout only; the amplifier never sends anything back over I2S.
-  amp.setPins(AMP_BCLK, AMP_LRC, AMP_DIN, -1);
-  if (!amp.begin(I2S_MODE_STD, AMP_START_RATE, I2S_DATA_BIT_WIDTH_16BIT,
-                 I2S_SLOT_MODE_MONO)) {
-    Serial.println("Amplifier I2S begin FAILED - mic will still work.");
-  }
 
   micBuffer = xStreamBufferCreate(MIC_BUFFER_BYTES, 1);
   if (micBuffer == NULL) {
@@ -565,7 +663,6 @@ void setup() {
 
 void loop() {
   if (WiFi.status() != WL_CONNECTED) {
-    digitalWrite(STATUS_LED, LOW);
     micClient.stop();
     speakerClient.stop();
     connectWiFi();
@@ -573,6 +670,7 @@ void loop() {
 
   ensureMicLink();
   ensureSpeakerLink();
+  showLinkState();
 
   // A waiting reply wins: play it, with the mic paused meanwhile.
   if (speakerClient.connected() && speakerClient.available() > 0) {

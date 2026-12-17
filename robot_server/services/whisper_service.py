@@ -10,6 +10,7 @@ import sounddevice as sd
 from faster_whisper import WhisperModel
 
 from config import (
+    STT_ENGINE,
     WAKE_ENGINE,
     MIC_HIGHPASS_HZ,
     MIC_SOURCE,
@@ -142,7 +143,7 @@ def transcribe_audio(audio):
 SAMPLE_RATE = 16000
 BLOCK_SIZE = 512              # Silero VAD frame: 512 samples = 32 ms
 START_TIMEOUT = 5.0           # give up if nobody starts talking
-END_SILENCE = 3.0             # pause length that marks end of sentence;
+END_SILENCE = 2.0             # pause length that marks end of sentence;
                               # long enough to stop and think mid-sentence
 STREAM_GAP_TOLERANCE = 2.0    # ESP32 audio may stall this long (Wi-Fi
                               # hiccup) before the recording is cut off
@@ -409,12 +410,13 @@ def measure_room_noise(seconds=5.0):
 _wake = None
 
 
-def wait_for_wake_word():
+def wait_for_wake_word(interrupt=None):
     """
     Listen until the wake-word model (openWakeWord) hears WAKE_MODEL.
     Nothing is transcribed while waiting. Returns once it is heard; the
     audio after it stays buffered, so call listen(flush=False) next to
     catch a command said in the same breath ("Hey Jarvis, what time is it?").
+    Returns None instead if interrupt() becomes true (a reminder is due).
     """
     global _wake
     if _wake is None:
@@ -424,6 +426,8 @@ def wait_for_wake_word():
     with _open_mic(flush=True) as read_block:
         _wake.reset()
         while True:
+            if interrupt is not None and interrupt():
+                return None
             block = read_block()
             if block is None:
                 continue
@@ -431,6 +435,14 @@ def wait_for_wake_word():
                 score = _wake.last_score
                 _wake.reset()
                 return score
+
+
+def warm_up():
+    """Get speech to text ready, so the first phrase isn't slow."""
+    _load_model()
+    if STT_ENGINE == "gemini" and WAKE_ENGINE == "openwakeword":
+        from services import gemini_stt_service
+        gemini_stt_service.warm_up()
 
 
 def listen(flush=True):
@@ -441,10 +453,20 @@ def listen(flush=True):
         print("Recognized: No speech detected.")
         return ""
 
-    print("Processing speech locally...")
-    text = transcribe_audio(audio)
+    # With WAKE_ENGINE=text everything heard is transcribed, even before the
+    # wake word, so it must stay on this laptop
+    if STT_ENGINE == "gemini" and WAKE_ENGINE == "openwakeword":
+        from services import gemini_stt_service
+        print("Processing speech with Gemini...")
+        text, heard_by = gemini_stt_service.transcribe(audio, transcribe_audio)
+    else:
+        print("Processing speech locally...")
+        text, heard_by = transcribe_audio(audio), "Whisper"
+
     if text:
-        print(f"Recognized: {text}  (confidence {last_confidence:.2f})")
+        if heard_by == "Whisper":
+            heard_by += f", confidence {last_confidence:.2f}"
+        print(f"Recognized: {text}  ({heard_by})")
     else:
         print("Recognized: No speech detected.")
     return text

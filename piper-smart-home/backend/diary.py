@@ -127,12 +127,19 @@ class Diary:
             raise ValueError(f"unknown diary kind {kind!r}")
         now = int(time.time()) if ts is None else int(ts)
         with self._lock:
-            self._conn.execute(
+            row = self._conn.execute(
                 "INSERT INTO events (ts, day, event, value, source, kind) "
                 "VALUES (?,?,?,?,?,?)",
                 (now, datetime.fromtimestamp(now).strftime("%Y-%m-%d"),
                  event, value, source, kind),
             )
+            self._conn.commit()
+        return row.lastrowid
+
+    def delete(self, row_id: int):
+        """Remove one row: the person said PIPER had understood it wrongly."""
+        with self._lock:
+            self._conn.execute("DELETE FROM events WHERE id=?", (row_id,))
             self._conn.commit()
 
     # -----------------------------------------------------------------------

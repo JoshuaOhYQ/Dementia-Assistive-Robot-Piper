@@ -95,6 +95,12 @@ Rules:
     thing  = one of: {things}, or null if they don't name one
   If they ask about a time not in that list (for example "last week"), still
   send the query with the window they used; the system will explain.
+  If they name a part of the day, use it: "my EVENING medicine" or "tonight"
+  -> "this_evening", "my morning tablets" -> "this_morning".
+  Meals, visitors and other things they told you are kind "note" with thing
+  null: "did anyone visit me?", "what did I have for breakfast?".
+  Things nobody records here (locking a door, feeding a pet, watering plants)
+  get NO query: kindly say you don't keep a note of that.
 - Never say from your own memory whether they took their medicine or switched
   something off. Always use "query" for that.
 - Questions about NOW ("is the light on?") are answered from CURRENT STATE OF

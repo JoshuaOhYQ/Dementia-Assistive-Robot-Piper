@@ -10,3 +10,4 @@ sounddevice
 scipy
 zeroconf
 openwakeword==0.6.0
+firebase-admin   # caregiver website sync (services/cloud_sync.py)

@@ -5,15 +5,17 @@ Uses the robot's real listening code (services/whisper_service.py): the
 same speech detection, noise filter and Whisper settings, but on this
 laptop's microphone.
 
-    python test_whisper_mic.py                          # speak, see what Whisper heard
-    python test_whisper_mic.py --model small.en         # try another model
-    python test_whisper_mic.py --expect "Hey Jarvis, what time is it?"
-    python test_whisper_mic.py --save my_voice          # keep each phrase as a .wav
-    python test_whisper_mic.py --vad                    # watch speech detection live
+    python tools\test_whisper_mic.py                          # speak, see what Whisper heard
+    python tools\test_whisper_mic.py --model small.en         # try another model
+    python tools\test_whisper_mic.py --expect "Hey Jarvis, what time is it?"
+    python tools\test_whisper_mic.py --save my_voice          # keep each phrase as a .wav
+    python tools\test_whisper_mic.py --vad                    # watch speech detection live
 
 Saved phrases can be run again later with test_whisper_file.py.
 Press Ctrl+C to stop.
 """
+import sys as _sys, pathlib as _pl  # run from the robot_server folder's code
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parents[1]))
 
 import argparse
 import os
@@ -35,7 +37,7 @@ def wake_phrase_in(text):
         return all(w in text.lower() for w in wake_phrase().lower().split())
     return ws.extract_wake_word_command(text) is not None
 
-SERVER_DIR = Path(__file__).resolve().parent
+SERVER_DIR = Path(__file__).resolve().parents[1]
 
 
 def save_wav(audio, path, sample_rate):

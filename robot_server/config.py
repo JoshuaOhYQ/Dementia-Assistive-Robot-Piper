@@ -1,7 +1,13 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# Caregiver page settings (PIN, sign-in key) live in their own private file,
+# written by the caregiver page itself. Git ignores it (.env.*).
+CAREGIVER_ENV = Path(__file__).resolve().parent / ".env.caregiver"
+load_dotenv(CAREGIVER_ENV)
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
@@ -10,6 +16,13 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
 # an English-only variant like base.en / small.en. Bigger = more
 # accurate but slower on the CPU.
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base.en")
+
+# Speech to text: "gemini" (more accurate; sends each phrase's audio to Google,
+# with Whisper as the backup) or "whisper" (audio stays on this laptop)
+STT_ENGINE = os.getenv("STT_ENGINE", "gemini").strip().lower()
+
+# Seconds to wait for Gemini before using Whisper's text instead
+GEMINI_STT_TIMEOUT = float(os.getenv("GEMINI_STT_TIMEOUT", "3"))
 
 # Microphone: "esp32" (INMP441 over Wi-Fi/TCP) or "local" (PC mic)
 MIC_SOURCE = os.getenv("MIC_SOURCE", "esp32").lower()
@@ -82,10 +95,55 @@ WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.5"))
 # SQL memory database (services/memory_service.py)
 # ==============================
 
-# The backend folder of the GitHub repo. Its piper_diary.db is shared with
-# main.py / server.py. Change it in .env if the repo is somewhere else.
+# The backend folder of this repo. Its piper_diary.db holds everything PIPER
+# remembers and is shared with main.py / server.py. Only set PIPER_BACKEND_DIR
+# in .env if robot_server is moved out of the repo.
+# Smart house: sentences about lights / fan / stove go to the house backend
+# (piper-smart-home/backend/server.py). HOUSE_LINK=off keeps them in the chat.
+HOUSE_URL = os.getenv("HOUSE_URL", "http://127.0.0.1:5000").rstrip("/")
+HOUSE_LINK = os.getenv("HOUSE_LINK", "on").strip().lower() not in ("off", "0", "no", "false")
+
 PIPER_BACKEND_DIR = os.getenv(
     "PIPER_BACKEND_DIR",
-    r"C:\Users\steff\OneDrive\Documents\GitHub"
-    r"\Dementia-Assistive-Robot-Piper\piper-smart-home\backend",
+    str(Path(__file__).resolve().parent.parent / "piper-smart-home" / "backend"),
 )
+
+# How much RECENT past conversation Gemini is given word-for-word whenever a
+# new chat starts (restart, 10 min of quiet, new note, error). About 4
+# characters per token. Everything is kept in the database for good either
+# way (MEMORY_KEEP_DAYS); this is only how much of it is sent raw. Once the
+# saved conversation since the last summary grows past this, the older part
+# is condensed into a short running summary (see memory_service.py) instead
+# of being sent raw or dropped, so Piper still remembers it without paying
+# to re-send the whole transcript every time a chat resets.
+MEMORY_PROMPT_CHARS = int(os.getenv("MEMORY_PROMPT_CHARS", "16000"))
+
+# ==============================
+# Spoken reminders (services/reminder_service.py)
+# ==============================
+
+# PIPER says each item on the caregiver's schedule aloud when it is due.
+# REMINDERS=off in .env turns this off.
+REMINDERS = os.getenv("REMINDERS", "on").strip().lower() not in ("off", "0", "no", "false")
+
+# ==============================
+# Caregiver page (caregiver_page.py)
+# ==============================
+
+# Runs on its own at Windows sign-in (install_caregiver_page.bat), so it works
+# while PIPER is off; PIPER also starts it if it is not running yet.
+# CAREGIVER_PIN (in .env.caregiver, changeable on the page) is asked for on
+# every device; without one, only this laptop can open the page.
+# CAREGIVER_PAGE=off stops PIPER from starting it.
+CAREGIVER_PAGE = os.getenv("CAREGIVER_PAGE", "off").strip().lower() not in ("off", "0", "no", "false")
+CAREGIVER_PORT = int(os.getenv("CAREGIVER_PORT", "5050"))
+CAREGIVER_PIN = os.getenv("CAREGIVER_PIN", "").strip()
+CAREGIVER_SECRET = os.getenv("CAREGIVER_SECRET", "").strip()   # keeps devices signed in across restarts
+
+# ==============================
+# Caregiver website on Firebase (services/cloud_sync.py)
+# ==============================
+
+# Service-account key downloaded from the Firebase console (Project settings >
+# Service accounts > Generate new private key). Keep it secret; Git ignores it.
+FIREBASE_KEY = os.getenv("FIREBASE_KEY", str(Path(__file__).resolve().parent / "firebase-key.json"))

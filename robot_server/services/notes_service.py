@@ -304,10 +304,17 @@ def medicine_reply(now=None):
     """Read the medicine schedule back exactly. The caregiver's schedule comes
     first; voice notes are only used when there is no schedule."""
     from services import memory_service
-    given = [i for i in schedule() if i["kind"] == "medicine" and not i["date"]]
-    if given:
+    meds = [i for i in schedule() if i["kind"] == "medicine"]
+    given = [i for i in meds if not i["date"]]
+    # A medicine entered for TODAY only ("One date only" on the caregiver page)
+    # is a dose to take today, so it counts. Before 17 Dec it was ignored and
+    # PIPER said "no medicine schedule" while the page showed one. One-off
+    # medicine on a later date (a flu jab) stays an appointment, as before.
+    today = (now or datetime.now()).strftime("%Y-%m-%d")
+    dated = [i for i in meds if i["date"] == today]
+    if given or dated:
         reply = "Your family gave me this medicine schedule. " + " ".join(
-            f"{_describe(i)}." for i in given)
+            f"{_describe(i)}." for i in given + dated)
         nxt = _next("medicine", now)
         if nxt:
             hhmm, item, tomorrow = nxt

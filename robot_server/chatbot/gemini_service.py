@@ -6,7 +6,7 @@ from google import genai
 from config import GEMINI_API_KEY, GEMINI_MODEL
 from services.time_service import get_current_time, get_current_date
 from services.weather_service import get_weather
-from services import memory_service
+from services import house_service, memory_service
 
 
 # ==============================
@@ -323,6 +323,16 @@ def _stream_reply(user_message, detail):
     Always call this instead of using the module-level `chat`, which is
     None until the first call creates the session.
     """
+    # Lights, fan and stove go to the smart-house backend: it sends the MQTT
+    # command, waits for the device to confirm, applies the stove safety
+    # rules and answers "did I switch off the light?" from the device diary.
+    if house_service.is_house_sentence(user_message):
+        reply = house_service.ask(user_message)
+        detail["route"] = "house"
+        note_said(reply, user_message)
+        yield reply
+        return
+
     # Questions about the past ("did I take my medicine?") and "I have taken
     # my medicine" are answered by the SQL memory database. Its sentence is
     # spoken word for word; Gemini may only add something friendly after it.

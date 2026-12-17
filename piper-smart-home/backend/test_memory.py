@@ -116,8 +116,12 @@ class Facts(Base):
 
     def test_admin_tool(self):
         memory_admin.main(["--db", self.path, "set", "doctor", "Dr Lim, Klinik Kesihatan"])
-        self.assertEqual(Memory.for_diary(Diary(self.path)).facts(),
-                         [("doctor", "Dr Lim, Klinik Kesihatan")])
+        check = Diary(self.path)
+        try:
+            self.assertEqual(Memory.for_diary(check).facts(),
+                             [("doctor", "Dr Lim, Klinik Kesihatan")])
+        finally:
+            check._conn.close()   # Windows cannot delete an open database
 
 
 class History(Base):

@@ -1,6 +1,6 @@
 """PIPER backend — Gemini wrapper with an offline fallback.
 
-If GEMINI_API_KEY is set and google-generativeai is installed, real Gemini is
+If GEMINI_API_KEY is set and google-genai (or the older google-generativeai) is installed, real Gemini is
 used. Otherwise a small rule-based stub stands in, so the whole MQTT pipeline
 can be developed, demoed and marked without an API key or an internet
 connection. The stub returns exactly the same JSON shape as the real model,
@@ -12,13 +12,14 @@ import json
 import logging
 import os
 import re
+import time
 
 import config
 
 log = logging.getLogger("piper.gemini")
 
 API_KEY = os.getenv("GEMINI_API_KEY", "")
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")  # same default as robot_server
 
 _model = None
 # How many times a live Gemini call failed and the stub answered instead.
@@ -26,14 +27,55 @@ _model = None
 fallback_count = 0
 last_error = ""
 
-if API_KEY:
-    try:
+class _NewSdkModel:
+    """google-genai (the current SDK, also used by robot_server)."""
+
+    def __init__(self, api_key: str, model: str):
+        from google import genai
+        from google.genai import types
+        self._client = genai.Client(api_key=api_key)
+        self._types = types
+        self._name = model
+
+    def ask(self, system_prompt: str, user_text: str) -> str:
+        resp = self._client.models.generate_content(
+            model=self._name,
+            contents=[system_prompt, f"The person said: {user_text}"],
+            config=self._types.GenerateContentConfig(
+                response_mime_type="application/json", temperature=0.4),
+        )
+        if not resp.text:
+            raise RuntimeError("Gemini sent an empty reply")
+        return resp.text
+
+
+class _OldSdkModel:
+    """google-generativeai (old SDK), only if the new one is missing."""
+
+    def __init__(self, api_key: str, model: str):
         import google.generativeai as genai
-        genai.configure(api_key=API_KEY)
-        _model = genai.GenerativeModel(MODEL_NAME)
-        log.info("using Gemini model %s", MODEL_NAME)
-    except Exception as e:                      # noqa: BLE001
-        log.warning("Gemini unavailable (%s) — falling back to the offline stub", e)
+        genai.configure(api_key=api_key)
+        self._m = genai.GenerativeModel(model)
+
+    def ask(self, system_prompt: str, user_text: str) -> str:
+        resp = self._m.generate_content(
+            [system_prompt, f"The person said: {user_text}"],
+            generation_config={"response_mime_type": "application/json",
+                               "temperature": 0.4},
+        )
+        return resp.text
+
+
+if API_KEY:
+    for _sdk in (_NewSdkModel, _OldSdkModel):
+        try:
+            _model = _sdk(API_KEY, MODEL_NAME)
+            log.info("using Gemini model %s (%s)", MODEL_NAME, _sdk.__name__)
+            break
+        except Exception as e:                  # noqa: BLE001
+            log.warning("Gemini via %s unavailable (%s)", _sdk.__name__, e)
+    if _model is None:
+        log.warning("Gemini unavailable — falling back to the offline stub")
 
 
 def ask(system_prompt: str, user_text: str) -> str:
@@ -41,12 +83,16 @@ def ask(system_prompt: str, user_text: str) -> str:
     global fallback_count, last_error
     if _model is not None:
         try:
-            resp = _model.generate_content(
-                [system_prompt, f"The person said: {user_text}"],
-                generation_config={"response_mime_type": "application/json",
-                                   "temperature": 0.4},
-            )
-            return resp.text
+            try:
+                return _model.ask(system_prompt, user_text)
+            except Exception as e:              # noqa: BLE001
+                # "503 high demand" / "429" are usually gone a second later
+                # (seen 4 times in one chat_eval run, 17 Dec). Try once more.
+                if not any(k in str(e) for k in ("503", "UNAVAILABLE", "429", "overloaded")):
+                    raise
+                log.warning("Gemini busy (%s) — trying again", str(e)[:80])
+                time.sleep(1.5)
+                return _model.ask(system_prompt, user_text)
         except Exception as e:                  # noqa: BLE001
             fallback_count += 1
             last_error = str(e)[:300]

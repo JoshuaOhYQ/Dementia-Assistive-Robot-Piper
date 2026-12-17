@@ -87,8 +87,10 @@ RULES = {
     "night_start_hour": 22,          # 22:00
     "night_end_hour": 6,             # 06:00
     "night_light_auto_off_s": 300,   # turn the path light off 5 min after the room empties
-    "stove_warn_after_s": 900,       # 15 min unattended -> warn
-    "stove_cutoff_after_s": 1200,    # 20 min unattended -> cut power + Telegram
+    # Set PIPER_STOVE_WARN_S / PIPER_STOVE_CUTOFF_S to test quickly (e.g. 30 / 60).
+    # Keep the house board's STOVE_LOCAL_CUTOFF_S a little above the cut-off.
+    "stove_warn_after_s": int(os.getenv("PIPER_STOVE_WARN_S", "900")),      # 15 min unattended -> warn
+    "stove_cutoff_after_s": int(os.getenv("PIPER_STOVE_CUTOFF_S", "1200")), # 20 min -> cut + Telegram
     "empty_room_light_off_s": 600,   # light on, nobody there for 10 min -> off
 }
 

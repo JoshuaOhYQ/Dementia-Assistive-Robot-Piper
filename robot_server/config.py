@@ -98,6 +98,11 @@ WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.5"))
 # The backend folder of this repo. Its piper_diary.db holds everything PIPER
 # remembers and is shared with main.py / server.py. Only set PIPER_BACKEND_DIR
 # in .env if robot_server is moved out of the repo.
+# Smart house: sentences about lights / fan / stove go to the house backend
+# (piper-smart-home/backend/server.py). HOUSE_LINK=off keeps them in the chat.
+HOUSE_URL = os.getenv("HOUSE_URL", "http://127.0.0.1:5000").rstrip("/")
+HOUSE_LINK = os.getenv("HOUSE_LINK", "on").strip().lower() not in ("off", "0", "no", "false")
+
 PIPER_BACKEND_DIR = os.getenv(
     "PIPER_BACKEND_DIR",
     str(Path(__file__).resolve().parent.parent / "piper-smart-home" / "backend"),

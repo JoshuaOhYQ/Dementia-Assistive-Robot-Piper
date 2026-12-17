@@ -50,6 +50,25 @@ class CaregiverPage(unittest.TestCase):
         self.assertIn("Nothing scheduled", page)
         self.assertIn('class="cal"', page)
 
+    def test_one_date_medicine_is_read_back(self):
+        """17 Dec: a medicine saved as "One date only" made PIPER say
+        "I do not have a medicine schedule saved"."""
+        from datetime import datetime, timedelta
+        from services import notes_service
+        today = datetime.now().strftime("%Y-%m-%d")
+        old = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
+        later = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d")
+        ms.memory.save_schedule_item("medicine", "Flu jab", "10am", date=later)
+        ms.memory.save_schedule_item("medicine", "Panadol", "11:59pm", dose="1 tablet",
+                                     instructions="after food", date=today)
+        ms.memory.save_schedule_item("medicine", "Old antibiotic", "8am", date=old)
+        reply = notes_service.reply_for("when do I take my medicine?")
+        self.assertIn("Panadol", reply)
+        self.assertIn("today", reply)
+        self.assertNotIn("do not have", reply)
+        self.assertNotIn("Old antibiotic", reply)      # past one-off dates are left out
+        self.assertNotIn("Flu jab", reply)             # a later date is an appointment
+
     def test_add_and_show_a_medicine(self):
         r = self.post("/schedule", kind="medicine", name="Metformin", dose="500 mg",
                       times="8am, 8pm", instructions="after food")

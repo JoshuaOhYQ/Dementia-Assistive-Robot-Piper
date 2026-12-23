@@ -20,6 +20,7 @@ MQTT_PASS = os.getenv("PIPER_MQTT_PASS", "")
 TOPIC_ROOT = os.getenv("PIPER_TOPIC_ROOT", "piper")
 BACKEND_ID = "backend"
 HOUSE_NODE = "house01"
+FALL_NODE = "fall01"          # thermal fall sensor on the robot (see fall_monitor.py)
 
 # How long we wait for the ESP32 to confirm a command before we admit failure.
 COMMAND_ACK_TIMEOUT_S = 3.0

@@ -29,10 +29,18 @@ print("House  :", house_service.describe())
 print("Type to PIPER. 'quit' to stop.\n")
 
 
+fall_open = False       # the next typed line answers "Are you okay?"
+
+
 def _announce():
     """Print what the house wants PIPER to say (stove warning, cut-off)."""
     while True:
         if house_service.waiting():
+            question = house_service.take_fall()
+            if question:
+                global fall_open
+                fall_open = True
+                print(f"\n[PIPER asks after a FALL alert]: {question['text']}\nYou  : ", end="", flush=True)
             for line in house_service.take():
                 print(f"\n[PIPER says by itself]: {line}\nYou  : ", end="", flush=True)
         time.sleep(1)
@@ -48,4 +56,8 @@ while True:
         continue
     if text.lower() in ("quit", "exit"):
         break
+    if fall_open:
+        say, fall_open = house_service.answer_fall(text)
+        print("PIPER:", say or "(the alert has already ended)", "\n")
+        continue
     print("PIPER:", ask_gemini(text), "\n")

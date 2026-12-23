@@ -16,12 +16,13 @@ from datetime import datetime
 
 import config
 from diary import Diary
+from smart_home import SmartHome
 
 
 def _span(seconds: int) -> str:
     """'20 min' for real use, '60 s' for a quick bench test."""
     return f"{seconds // 60} min" if seconds >= 120 else f"{seconds} s"
-from smart_home import SmartHome
+
 
 log = logging.getLogger("piper.rules")
 
@@ -37,6 +38,7 @@ class RuleEngine:
         self._prev_occupied: bool = False           # for detecting "someone just arrived"
         self._night_light_on_by_rule = False
         self._stove_warned = False
+        self.hold_lights = lambda: False            # True during a fall alert: lights stay on
 
     # -- helpers -----------------------------------------------------------
 
@@ -144,10 +146,13 @@ class RuleEngine:
     def _rule_empty_room_light(self, occupied: bool):
         if occupied or self._empty_since is None:
             return
-        if self._night_light_on_by_rule:
-            return                       # rule 1 owns the light right now
-        empty_for = time.time() - self._empty_since
+        if self._night_light_on_by_rule or self.hold_lights():
+            return                       # rule 1 (or a fall alert) owns the light right now
         light = self.home.states["living_light"]
+        # Count from the later of "room became empty" and "light was switched on".
+        # Otherwise a light switched on by voice (or by a fall) after 10 quiet
+        # minutes was switched off again at the next tick, 5 s later.
+        empty_for = time.time() - max(self._empty_since, light.changed_at)
         if light.state == "on" and empty_for > config.RULES["empty_room_light_off_s"]:
             ok, _ = self.home.command("living_light", "off", source="rule")
             if ok:

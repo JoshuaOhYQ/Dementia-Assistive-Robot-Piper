@@ -33,6 +33,7 @@
  */
 
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 
@@ -53,9 +54,14 @@
 #else
   const char *WIFI_SSID     = "BigDong";
   const char *WIFI_PASS     = "645619123";
-  const char *MQTT_HOST     = "172.20.10.5";      // the IP from preflight
+  const char *MQTT_HOST     = "172.20.10.5";      // fallback: the IP from preflight
   const uint16_t MQTT_PORT  = 1883;
 #endif
+
+// The broker is looked up by name first (piper-home.local, announced by
+// server.py), so a new laptop IP needs no re-flash. MQTT_HOST above is only
+// used if the name is not found.
+const char *BRAIN_HOSTNAME = "piper-home";
 
 // If you run more than one copy of this node (real + Wokwi) at the same time on
 // a PUBLIC broker, give each a different NODE_ID and TOPIC_ROOT so you do not
@@ -431,6 +437,8 @@ void connectWiFi() {
   }
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf(" ok, IP %s\n", WiFi.localIP().toString().c_str());
+    MDNS.end();
+    MDNS.begin(NODE_ID);             // needed before names can be looked up
   } else {
     Serial.println(" FAILED — will retry");
   }
@@ -445,7 +453,14 @@ bool connectMQTT() {
   char clientId[40];
   snprintf(clientId, sizeof(clientId), "piper-%s-%04X", NODE_ID, (uint16_t)(ESP.getEfuseMac() & 0xFFFF));
 
-  Serial.printf("[MQTT] connecting to %s:%u as %s ... ", MQTT_HOST, MQTT_PORT, clientId);
+  IPAddress broker;                  // stays 0.0.0.0 if the name is not found
+#if !BUILD_FOR_WOKWI
+  broker = MDNS.queryHost(BRAIN_HOSTNAME, 1000);
+#endif
+  if ((uint32_t)broker != 0) mqtt.setServer(broker, MQTT_PORT);
+  else                       mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  Serial.printf("[MQTT] connecting to %s:%u as %s ... ",
+                (uint32_t)broker != 0 ? broker.toString().c_str() : MQTT_HOST, MQTT_PORT, clientId);
 
   bool ok = mqtt.connect(
       clientId,
@@ -503,6 +518,7 @@ void setup() {
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMessage);
   mqtt.setBufferSize(512);
+  mqtt.setSocketTimeout(3);       // never freeze the knob and the stove cut-off for long
   mqtt.setKeepAlive(15);          // broker declares us dead ~22 s after a drop
 }
 

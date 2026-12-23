@@ -43,6 +43,9 @@ class DeviceState:
 
 class SmartHome:
     def __init__(self, on_state_change: Optional[Callable[[DeviceState], None]] = None):
+        # Set to a function(kind, name, data) to also hear every availability /
+        # sensor / event message (the fall board). Must return quickly.
+        self.on_node_message: Optional[Callable] = None
         self.states: dict[str, DeviceState] = {
             d: DeviceState(d) for d in config.DEVICES
         }
@@ -114,9 +117,11 @@ class SmartHome:
         kind, name = parts[-2], parts[-1]
 
         if kind == "availability":
+            word = msg.payload.decode(errors="ignore")
             if name == config.HOUSE_NODE:
-                self.house_online = msg.payload.decode(errors="ignore") == "online"
+                self.house_online = word == "online"
                 log.info("house node is %s", "ONLINE" if self.house_online else "OFFLINE")
+            self._tell_node_listener(kind, name, word)
             return
 
         try:
@@ -128,9 +133,20 @@ class SmartHome:
         if kind == "state":
             self._handle_state(name, data)
         elif kind == "sensor":
-            self.sensors[name] = data
+            if name != config.FALL_NODE:        # a status record, not a house sensor
+                self.sensors[name] = data
+            self._tell_node_listener(kind, name, data)
         elif kind == "event":
             log.info("event from %s: %s", name, data)
+            self._tell_node_listener(kind, name, data)
+
+    def _tell_node_listener(self, kind, name, data):
+        if self.on_node_message is None:
+            return
+        try:
+            self.on_node_message(kind, name, data)
+        except Exception:                       # noqa: BLE001  never kill the MQTT thread
+            log.exception("node listener failed on %s/%s", kind, name)
 
     def _handle_state(self, device_id: str, data: dict):
         with self._lock:

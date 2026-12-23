@@ -1,7 +1,7 @@
 import time
 import traceback
 from chatbot.gemini_service import clean_reply, note_said, stream_gemini
-from services import reminder_service
+from services import house_service, memory_service, reminder_service
 from services.memory_service import describe_memory
 from services.piper_service import (
     describe_speaker,
@@ -148,6 +148,32 @@ def remind():
     return bool(lines)
 
 
+FALL_ANSWER_WAIT = 10       # seconds to start answering "Are you okay?"
+
+
+def ask_about_fall():
+    """After a fall alert: ask, listen without a wake word, pass the answer on."""
+    question = house_service.take_fall()
+    if question is None:
+        return False
+    line, again = question["text"], True
+    while line:
+        print(f"\nFall alert: {line}")
+        speak(line)
+        note_said(line)
+        memory_service.remember_announcement(line)
+        wait_until_done()
+        if not again:
+            break
+        try:
+            reply = strip_wake_phrase(listen(start_timeout=FALL_ANSWER_WAIT))
+        except Exception as e:              # a broken mic counts as "no answer"
+            report_error(e)
+            reply = ""
+        line, again = house_service.answer_fall(reply)
+    return True
+
+
 def conversation():
     """Listen and reply until the user says exit."""
     awake = False
@@ -156,7 +182,12 @@ def conversation():
     while True:
         # Checked between recordings, so PIPER never records its own reminder.
         # It stays awake afterwards, so "I've taken it" needs no wake word.
-        if reminder_service.due() and remind():
+        due = reminder_service.due()
+        if due and ask_about_fall():        # a fall comes before everything else
+            awake = True
+            last_activity = time.monotonic()
+            continue
+        if due and remind():
             awake = True
             last_activity = time.monotonic()
 

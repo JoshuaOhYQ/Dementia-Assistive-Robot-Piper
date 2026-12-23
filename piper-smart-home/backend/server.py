@@ -31,9 +31,18 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request
 
+# The Gemini key is kept in robot_server/.env. Must be loaded before the imports below.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[2] / "robot_server" / ".env")
+except ImportError:
+    pass
+
+import announce
 import config
 import pipeline
 from diary import Diary
+from fall_monitor import FallMonitor
 from memory import Memory
 from rules import RuleEngine
 from smart_home import SmartHome
@@ -101,8 +110,14 @@ def _speak(text: str):
         del _announcements[:-20]          # never pile up if nobody collects them
 
 
+fall = FallMonitor(home, diary, speak=_speak)
+home.on_node_message = fall.on_message
+
+
 def _alert(text: str):
-    log.warning("TELEGRAM (stub): %s", text)
+    """Telegram to the family, sent by the fall board (it holds the bot token)."""
+    sent = fall.notify(text)
+    log.warning("TELEGRAM (%s): %s", "sent" if sent else "NOT SENT, fall board offline", text)
 
 
 # ---------------------------------------------------------------------------
@@ -122,6 +137,7 @@ def health():
     return jsonify({
         "broker_connected": home.client.is_connected(),
         "house_online": home.house_online,
+        "fall": fall.snapshot(),
         "llm": pipeline.llm_mode(),
         "rules": "on" if RULES_ON else "off",
         "server_time": int(time.time()),
@@ -135,7 +151,14 @@ def announcements():
     with _announce_lock:
         fresh = [a for a in _announcements if time.time() - a["ts"] < 120]
         _announcements.clear()
-    return jsonify({"say": [a["text"] for a in fresh]})
+    return jsonify({"say": [a["text"] for a in fresh], "fall": fall.take_question()})
+
+
+@app.post("/api/fall/answer")
+def fall_answer():
+    """What the person replied to "Are you okay?" ("" = silence)."""
+    body = request.get_json(silent=True) or {}
+    return jsonify(fall.answer(str(body.get("text", ""))[:300]))
 
 
 @app.get("/api/state")
@@ -232,6 +255,7 @@ def _monitoring_loop(engine: RuleEngine):
 
 def main():
     _load_log()
+    announce.start(config.MQTT_PORT)                        # piper-home.local for the boards
     if not home.connect():
         log.error("broker not reachable at %s:%s — is Mosquitto running?",
                   config.MQTT_HOST, config.MQTT_PORT)
@@ -239,6 +263,7 @@ def main():
 
     if RULES_ON:
         engine = RuleEngine(home, diary, speak=_speak, alert=_alert)
+        engine.hold_lights = lambda: fall.active and fall.level == "fall"
         threading.Thread(target=_monitoring_loop, args=(engine,), daemon=True).start()
 
     ip = _lan_ip()
@@ -247,6 +272,7 @@ def main():
   --------------------
   broker      : {config.MQTT_HOST}:{config.MQTT_PORT}   ({'connected' if home.client.is_connected() else 'NOT CONNECTED'})
   house01     : {'ONLINE' if home.house_online else 'offline'}
+  fall01      : {'ONLINE' if fall.online else 'offline'}
   llm         : {pipeline.llm_mode()}
   rules       : {'on' if RULES_ON else 'OFF (accuracy mode)'}
   test log    : {LOG_PATH}

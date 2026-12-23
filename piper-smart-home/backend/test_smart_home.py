@@ -217,11 +217,25 @@ class TestRules(Base):
         self.home.command("living_light", "on")
         self.home.sensors["living_occupancy"] = {"value": False}
         self.engine._night_light_on_by_rule = False
-        self.engine._empty_since = time.time() - (config.RULES["empty_room_light_off_s"] + 10)
+        long_ago = time.time() - (config.RULES["empty_room_light_off_s"] + 10)
+        self.engine._empty_since = long_ago
+        self.home.states["living_light"].changed_at = long_ago
         day = datetime.now().replace(hour=14, minute=0)
         self.engine.tick(now=day)
         self.assertTrue(self._wait_state("living_light", "off"),
                         "empty-room rule did not switch the light off")
+
+    def test_31b_light_just_switched_on_stays_on_in_an_empty_room(self):
+        """Regression 23 Dec: room empty for 10+ min, light switched on by voice,
+        and the rule switched it off again 5 s later."""
+        self.home.command("living_light", "off")
+        self.home.command("living_light", "on")
+        self.home.sensors["living_occupancy"] = {"value": False}
+        self.engine._night_light_on_by_rule = False
+        self.engine._empty_since = time.time() - 5000
+        self.engine.tick(now=datetime.now().replace(hour=14, minute=0))
+        time.sleep(0.5)
+        self.assertEqual(self.home.states["living_light"].state, "on")
 
     def test_32_unattended_stove_warns_then_cuts_off(self):
         # Human switches the stove on by hand (the AI cannot).

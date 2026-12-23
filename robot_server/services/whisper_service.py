@@ -366,11 +366,11 @@ def record_utterance(start_timeout=START_TIMEOUT, flush=True):
     return np.concatenate(recorded), stats
 
 
-def _record_utterance(flush=True):
+def _record_utterance(flush=True, start_timeout=START_TIMEOUT):
     """Audio of the next phrase that passes the noise check, or None."""
     global last_stats
 
-    audio, stats = record_utterance(flush=flush)
+    audio, stats = record_utterance(start_timeout, flush=flush)
     last_stats = stats
 
     if audio is None:
@@ -445,9 +445,9 @@ def warm_up():
         gemini_stt_service.warm_up()
 
 
-def listen(flush=True):
+def listen(flush=True, start_timeout=START_TIMEOUT):
     print("Recording speech...")
-    audio = _record_utterance(flush)
+    audio = _record_utterance(flush, start_timeout)
 
     if audio is None:
         print("Recognized: No speech detected.")

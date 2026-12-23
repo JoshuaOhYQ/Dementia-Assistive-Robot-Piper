@@ -24,7 +24,9 @@
   1. Start  python test_chat.py  (or services/esp32_mic_receiver.py)
      from the robot_server folder. It announces itself on the network
      as piper-server.local (mDNS), so no IP needs to be typed in here.
-  2. Upload. On first start the robot opens its own Wi-Fi "PIPER-Setup"
+  2. Upload. The robot joins the demo hotspot (BUILT_IN_SSID below) by itself.
+     If that is not around it tries the Wi-Fi saved on the setup page, and if
+     that fails too it opens its own Wi-Fi "PIPER-Setup"
      (no password): join it with your phone and pick your Wi-Fi on the
      page that opens (or go to 192.168.4.1). It is remembered. Hold BOOT
      while pressing EN/RESET to change it later.
@@ -41,7 +43,7 @@
 
   Campus Wi-Fi (SunwayEdu-MainCampus) keeps devices from reaching each
   other, so the ESP32 and the laptop both join the phone hotspot
-  "Obsidian" instead (2.4 GHz). Pick it on the setup page.
+  "BigDong" instead (2.4 GHz).
 
   Wiring:
     INMP441     VDD -> 3V3   GND -> GND   L/R -> GND
@@ -81,13 +83,18 @@ const char *SETUP_AP_PASS = "";                 // "" = open, like Instructables
 #define WIFI_JOIN_MS        20000               // give up on a network after this
 #define SETUP_PAGE_MINUTES  5                   // then restart and try the saved Wi-Fi again
 
+// ---- Demo hotspot, tried first at every start (no phone needed).
+// Same one as the fall board and the house board. "" = setup page only.
+const char *BUILT_IN_SSID = "BigDong";
+const char *BUILT_IN_PASS = "645619123";
+
 // ---- Settings: same Wi-Fi as the laptop
 const char *SERVER_HOSTNAME = "piper-server";   // = MDNS_HOSTNAME in config.py, no ".local"
 // Only used if the mDNS lookup fails; "" for none. This is the laptop's
-// IP on the phone hotspot "Obsidian" - the phone may hand out a new one
+// IP on the phone hotspot "BigDong" - the phone may hand out a new one
 // another day (run ipconfig). On the laptop's own Windows Mobile Hotspot
 // it would always be 192.168.137.1.
-const char *SERVER_IP_FALLBACK = "172.18.237.58";
+const char *SERVER_IP_FALLBACK = "172.20.10.5";   // the laptop on BigDong
 const char *ESP32_HOSTNAME = "piper-esp32";     // this board's own mDNS name
 const uint16_t MIC_PORT = 5001;
 const uint16_t SPEAKER_PORT = 5002;
@@ -305,24 +312,39 @@ static bool bootButtonHeld() {
   return false;
 }
 
-void connectWiFi() {
-  if (wifiSsid.length() == 0) {
-    Serial.println("No Wi-Fi saved yet.");
-    runSetupPage();                           // does not return
-  }
-  ledState = LED_JOINING;
-  Serial.printf("Joining Wi-Fi \"%s\"", wifiSsid.c_str());
-  WiFi.mode(WIFI_STA);
-  WiFi.setSleep(false);  // no power saving: steadier audio
-  WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+static bool joinWiFi(const char *ssid, const char *pass) {
+  Serial.printf("Joining Wi-Fi \"%s\"", ssid);
+  WiFi.disconnect();                          // forget a half-made earlier attempt
+  WiFi.begin(ssid, pass);
   unsigned long start = millis();
   while (WiFi.status() != WL_CONNECTED) {
     if (millis() - start > WIFI_JOIN_MS) {
       Serial.println("\nCould not join that Wi-Fi.");
-      runSetupPage();                         // does not return
+      return false;
     }
     delay(500);
     Serial.print(".");
+  }
+  return true;
+}
+
+void connectWiFi() {
+  ledState = LED_JOINING;
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);  // no power saving: steadier audio
+
+  bool joined = false;
+  if (BUILT_IN_SSID[0] && joinWiFi(BUILT_IN_SSID, BUILT_IN_PASS)) {
+    joined = true;
+    serverFallback = SERVER_IP_FALLBACK;      // not an old address from the setup page
+  }
+  // also when the setup page has BigDong with a newer password
+  if (!joined && wifiSsid.length() &&
+      (wifiSsid != BUILT_IN_SSID || wifiPass != BUILT_IN_PASS)) {
+    joined = joinWiFi(wifiSsid.c_str(), wifiPass.c_str());
+  }
+  if (!joined) {
+    runSetupPage();                           // does not return
   }
   ledState = LED_NO_SERVER;
   Serial.printf("\nWi-Fi connected, ESP32 IP %s\n", WiFi.localIP().toString().c_str());

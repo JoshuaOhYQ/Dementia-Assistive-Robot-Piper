@@ -424,6 +424,7 @@ void onMessage(char *topic, byte *payload, unsigned int len) {
 void connectWiFi() {
   Serial.printf("[WIFI] connecting to %s ", WIFI_SSID);
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);            // no power saving: steadier link (it lagged and dropped on 23 Dec)
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   uint32_t start = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {

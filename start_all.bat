@@ -11,6 +11,11 @@ cd /d "%~dp0"
 set "PY=%~dp0.venv\Scripts\python.exe"
 if not exist "%PY%" set "PY=python"
 
+rem ---- Where PIPER's voice comes out:
+rem        local = this laptop's speakers (robot amplifier broken, 24 Dec)
+rem        esp32 = the robot's own speaker (change back once it is repaired)
+set SPEAKER_SOURCE=local
+
 rem ---- Demo timing: stove warning after 30 s unattended, off after 60 s.
 rem      For real use delete these two lines (15 and 20 minutes) and set
 rem      STOVE_LOCAL_CUTOFF_S = 1260 in the house board sketch.

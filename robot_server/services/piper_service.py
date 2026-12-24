@@ -1,5 +1,6 @@
 import wave
 import re
+import time
 import threading
 import queue
 import os
@@ -7,7 +8,7 @@ import os
 from playsound3 import playsound
 from piper import PiperVoice
 
-from config import SPEAKER_SOURCE
+from config import MIC_SOURCE, SPEAKER_SOURCE
 from services import esp32_speaker_service
 
 
@@ -132,6 +133,13 @@ def generate_audio(text, filename):
 
 tts_queue = queue.Queue()
 
+# When this PC talks, the robot's microphone hears it, and that audio arrives
+# over Wi-Fi a moment late. Wait this long before listening again, so PIPER
+# doesn't answer the end of its own sentence. (The robot's own speaker needs no
+# wait here: the ESP32 pauses its microphone while it plays.)
+ECHO_WAIT_S = 0.8
+_played_here = False
+
 
 # Open the speaker port straight away, so the ESP32 can connect while
 # Piper is still loading instead of only when the first reply is spoken
@@ -188,7 +196,9 @@ def _play(filename):
         # Falling back keeps the robot usable if the ESP32 drops off
         print("[PIPER] Falling back to the PC speaker.")
 
+    global _played_here
     playsound(filename)
+    _played_here = True
 
 
 def tts_worker():
@@ -268,4 +278,9 @@ def speak(text):
 def wait_until_done():
     """Block until every queued sentence has been spoken."""
 
+    global _played_here
     tts_queue.join()
+    if _played_here:
+        _played_here = False
+        if MIC_SOURCE == "esp32":
+            time.sleep(ECHO_WAIT_S)

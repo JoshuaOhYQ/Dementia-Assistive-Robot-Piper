@@ -29,7 +29,7 @@
 #include "dashboard.h"
 #include "telegram_notify.h"
 
-#define FW_VERSION "3.5.2"
+#define FW_VERSION "3.5.3"
 
 using fall::Detector;
 
@@ -77,7 +77,15 @@ volatile bool mqttUp = false;           // connected: the finder can rest
 // Telegram alert state (only for the messages; the detector itself is unchanged)
 bool tgAlertOn = false, tgAlertCheck = false;
 unsigned long tgAlertSince = 0, tgLastRemind = 0;
+// While PIPER asks "Do you need help?" the message is held (3.5.3). Every way
+// this can go wrong ends in SENDING it: see telegramLoop().
+#define TG_WAIT_VOICE_MS   15000UL     // PIPER must start asking within this time
+#define TG_WAIT_ANSWER_MS  45000UL     // and decide within this time after each question
+#define TG_WAIT_MAX_MS    120000UL     // never hold longer than this in total
+bool tgPending = false;
+unsigned long tgPendingSince = 0, tgPendingFrom = 0, tgPendingFor = 0;
 void tgFall();
+void tgSendFall(const char* answer);
 void tgAllClear(const char* reason);
 
 // change tracking for status publishing
@@ -191,6 +199,7 @@ void publishEvent(const char* name, const char* reason, const char* level = "") 
 void doClear(fall::Reason why, const char* source) {
   uint16_t ev = det.clear(millis(), why);
   if (ev & fall::EV_CLEARED) {
+    if (tgPending) { tgPending = false; logEvent("Telegram not sent: %s", fall::reasonName(why)); }
     logEvent("Alert cleared (%s, %s)", fall::reasonName(why), source);
     publishEvent("cleared", fall::reasonName(why));
     tgAllClear(fall::reasonName(why));
@@ -216,6 +225,13 @@ void onMqttMessage(char* topic, byte* payload, unsigned int len) {
     doClear(fall::R_CLEAR_USER_OK, "MQTT");
   } else if (strcmp(action, "status") == 0) {
     publishStatus();
+  } else if (strcmp(action, "asking") == 0) {
+    if (tgPending) { tgPendingFrom = millis(); tgPendingFor = TG_WAIT_ANSWER_MS; }
+  } else if (strcmp(action, "send_alert") == 0) {
+    char text[440] = "";
+    jsonStr(buf, "text", text, sizeof(text));
+    if (tgPending) tgSendFall(text);
+    else if (text[0]) tg::send("\xF0\x9F\x9A\xA8 %s: %s", ROOM_NAME, text);   // the alert went out earlier
   } else if (strcmp(action, "notify") == 0) {
     // The PIPER brain has something to tell the family (the answer to "are you
     // okay?", the stove cut-off). This board holds the Telegram token, so it sends it.
@@ -322,21 +338,32 @@ void statusLoop() {
 }
 
 // ------------------------------------------------------------------ Telegram
+// A new alert: hold the message while PIPER asks, or send at once if the
+// laptop is not connected (nobody could ask).
 void tgFall() {
+  if (det.alertIsCheck && !TELEGRAM_SEND_CHECKS) return;
+  if (!MQTT_ENABLED || !mqtt.connected()) { tgPending = false; tgSendFall(""); return; }
+  tgPending = true;
+  tgPendingSince = tgPendingFrom = millis();
+  tgPendingFor = TG_WAIT_VOICE_MS;
+  logEvent("Telegram held: PIPER is asking if help is needed");
+}
+
+void tgSendFall(const char* answer) {
+  tgPending = false;
   const char* why = tg::reasonText(fall::reasonName(det.alertReason));
   bool check = det.alertIsCheck;
-  if (check && !TELEGRAM_SEND_CHECKS) return;
   tgAlertOn = true;
   tgAlertCheck = check;
   tgAlertSince = tgLastRemind = millis();
   if (check)
-    tg::send("\xE2\x9A\xA0\xEF\xB8\x8F CHECK - %s\nPIPER saw %s and is asking \"Are you okay?\".\n"
-             "You will get ALL CLEAR if they answer they're fine or get up.\nLive view: http://%s/",
-             ROOM_NAME, why, ipStr.c_str());
+    tg::send("\xE2\x9A\xA0\xEF\xB8\x8F CHECK - %s\nPIPER saw %s.\n%s%s"
+             "Please check on them.\nLive view: http://%s/",
+             ROOM_NAME, why, answer, answer[0] ? "\n" : "", ipStr.c_str());
   else
-    tg::send("\xF0\x9F\x9A\xA8 FALL ALERT - %s\nPIPER detected %s.\n"
+    tg::send("\xF0\x9F\x9A\xA8 FALL ALERT - %s\nPIPER detected %s.\n%s%s"
              "Please check on them now or call them.\nLive view: http://%s/",
-             ROOM_NAME, why, ipStr.c_str());
+             ROOM_NAME, why, answer, answer[0] ? "\n" : "", ipStr.c_str());
 }
 
 void tgAllClear(const char* reason) {
@@ -348,6 +375,17 @@ void tgAllClear(const char* reason) {
 }
 
 void telegramLoop() {
+  if (tgPending) {
+    unsigned long now = millis();
+    if (!det.alert) {
+      tgPending = false;                       // up again before anybody answered
+      logEvent("Telegram not sent: alert ended first");
+    } else if (!mqtt.connected() || now - tgPendingFrom >= tgPendingFor ||
+               now - tgPendingSince >= TG_WAIT_MAX_MS) {
+      logEvent("No decision from PIPER: sending the alert");
+      tgSendFall("");
+    }
+  }
   // reminder while a real fall stays uncleared
   if (tgAlertOn && !tgAlertCheck && TELEGRAM_REMIND_MIN > 0 && det.alert &&
       millis() - tgLastRemind >= TELEGRAM_REMIND_MIN * 60000UL) {

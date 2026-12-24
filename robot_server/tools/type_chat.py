@@ -29,7 +29,7 @@ print("House  :", house_service.describe())
 print("Type to PIPER. 'quit' to stop.\n")
 
 
-fall_open = False       # the next typed line answers "Are you okay?"
+fall_open = False       # the next typed line answers "Do you need help?"
 
 
 def _announce():

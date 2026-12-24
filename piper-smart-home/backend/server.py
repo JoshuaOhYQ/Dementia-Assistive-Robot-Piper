@@ -156,7 +156,7 @@ def announcements():
 
 @app.post("/api/fall/answer")
 def fall_answer():
-    """What the person replied to "Are you okay?" ("" = silence)."""
+    """What the person replied to "Do you need help?" ("" = silence)."""
     body = request.get_json(silent=True) or {}
     return jsonify(fall.answer(str(body.get("text", ""))[:300]))
 

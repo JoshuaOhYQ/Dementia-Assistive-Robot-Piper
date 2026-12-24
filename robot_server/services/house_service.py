@@ -10,7 +10,7 @@ The backend also has things to SAY on its own (the unattended-stove warning,
 "I have turned the stove off for you"). take() collects them; run_piper.py
 speaks them through the reminder path, between recordings.
 
-After a fall alert the backend also has a QUESTION ("Are you okay?").
+After a fall alert the backend also has a QUESTION ("Do you need help?").
 run_piper.py asks it, listens without a wake word, and sends the reply back
 with answer_fall().
 

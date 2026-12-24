@@ -148,7 +148,7 @@ def remind():
     return bool(lines)
 
 
-FALL_ANSWER_WAIT = 10       # seconds to start answering "Are you okay?"
+FALL_ANSWER_WAIT = 10       # seconds to start answering "Do you need help?"
 
 
 def ask_about_fall():

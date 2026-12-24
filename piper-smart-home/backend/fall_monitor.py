@@ -1,25 +1,32 @@
 """PIPER backend — what the whole robot does when the fall board raises an alert.
 
-The fall ESP32 (fall01) detects the fall and sends the family's Telegram message
-BY ITSELF, so the alert still goes out if this program, the broker or the laptop
-is down. This module adds what only the whole system can do:
+The fall ESP32 (fall01) detects the fall and holds its Telegram message for a
+moment while PIPER asks "Do you need help?":
 
-    fall   -> all lights on, stove off, diary row, PIPER asks "Are you okay?"
-    check  -> (a gentle "sat on the floor for long" alert) PIPER only asks
+    fall   -> diary row, then the question
+    check  -> the same, for a gentle "sat on the floor for long" alert
 
-and passes the person's answer back to the fall board:
+A fall does not switch anything in the house (removed 24 Dec on request). The
+unattended-stove cut-off in rules.py and on the house board is separate.
 
-    alert   answer           what happens
-    -----   --------------   --------------------------------------------------
-    check   "I'm fine"       alert cleared (board sends ALL CLEAR)
-    fall    "I'm fine"       alert STAYS: the family is told the answer. Someone
-                             who has just fallen may be hurt and not know it, so
-                             only standing up or the family can end a real fall.
-    any     asks for help    family told, in the person's own words
-    any     silence, twice   family told nobody answered
+    answer                       Telegram
+    --------------------------   --------------------------------------------
+    "yes", "it hurts", ...       sent now, with the person's own words
+    "no", "I'm fine"             NOT sent, alert cleared. If they stay lying
+                                 still, the board alerts and PIPER asks again.
+    no answer / unclear, twice   sent now
+    stands up before answering   NOT sent
+
+SAFETY: the board only WAITS for us, it never depends on us. It sends by itself
+if the laptop is not connected, if the voice chat has not picked up the question
+within 15 s, or if no decision arrives in time after that.
 
 MQTT (piper/...): sensor/fall01 (retained status), event/fall01, availability/fall01
-in; cmd/fall01 out ({"action": "user_ok"} and {"action": "notify", "text": ...}).
+in; cmd/fall01 out, {"action": ...}:
+    asking      the question is being asked, keep holding the message
+    send_alert  send it now ("text": what the person said)
+    user_ok     no help needed: do not send, clear the alert
+    notify      send "text" to the family (stove cut-off)
 """
 from __future__ import annotations
 
@@ -33,10 +40,11 @@ import config
 
 log = logging.getLogger("piper.fall")
 
-ASK_FALL = ("I think you may have fallen. Stay where you are, I am letting your "
-            "family know. Are you okay?")
-ASK_CHECK = "I can see you are on the floor. Are you okay?"
-ASK_AGAIN = "I didn't hear you clearly. Are you okay?"
+# The question must be one where "yes" means "send help": with "Are you okay?"
+# a "no" would mean the opposite.
+ASK_FALL = "I think you may have fallen. Do you need help?"
+ASK_CHECK = "I can see you are on the floor. Do you need help?"
+ASK_AGAIN = "I didn't hear you clearly. Do you need help? Please say yes or no."
 MAX_ASKS = 2
 QUESTION_FRESH_S = 120      # a question nobody collected in 2 min is not asked late
 
@@ -53,28 +61,32 @@ REASONS = {
     "sitting_on_floor_too_long": "sitting on the floor for a long time",
 }
 
-# Checked in this order. When in doubt the answer counts as "help": calling the
-# family for nothing is a small mistake, missing a real injury is not.
-_HELP = re.compile(r"\b(help|hurts?|hurting|pain\w*|ache|aching|can'?t|cannot|can not|fell|"
-                   r"fallen|ambulance|doctor|stuck|dizzy|bleed\w*|blood|broken?|"
-                   r"not (?:ok|okay|fine|good|well|really|alright|all right)|no|nope|sakit|tolong)\b", re.I)
-_OK = re.compile(r"\b(ok|okay|fine|good|great|alright|all right|well|yes|yeah|yep|ya|"
-                 r"no problem|nothing wrong)\b", re.I)
+# Answers to "Do you need help?". Order matters, and when in doubt it is never
+# "ok": telling the family for nothing is a small mistake, missing an injury is not.
+_NOT_HURT = re.compile(r"\b(?:not hurt(?:ing)?|(?:doesn'?t|don'?t|didn'?t) hurt|no pain|not in pain|"
+                       r"nothing hurts|(?:don'?t|do not|no) need(?: any| your)?(?: help)?|no help|"
+                       r"without help|no problem|nothing wrong)\b", re.I)
+_BAD = re.compile(r"\b(?:hurts?|hurting|pain\w*|ache|aching|can'?t|cannot|can not|unable|ambulance|"
+                  r"doctor|hospital|stuck|dizzy|bleed\w*|blood|broken?|"
+                  r"not (?:ok|okay|fine|good|well|really|alright|all right|sure)|"
+                  r"sakit|tolong|tak boleh)\b", re.I)
+_YES = re.compile(r"\b(?:yes|yeah|yep|yup|ya|help|please|come|call)\b", re.I)
+_NO = re.compile(r"\b(?:no|nope|nah|ok|okay|fine|good|alright|all right)\b", re.I)
 
 
 def classify(text: str) -> str:
-    """'ok' | 'help' | 'unclear' | 'silence'"""
+    """'help' | 'ok' (no help needed) | 'unclear' | 'silence'"""
     t = (text or "").replace("\u2019", "'").strip()
     if not t:
         return "silence"
-    if re.search(r"\b(no problem|nothing wrong|don'?t need (?:any )?help)\b", t, re.I) \
-            and not re.search(r"\b(hurt|pain|can'?t|cannot)\b", t, re.I):
-        return "ok"
-    if _HELP.search(t):
-        return "help"
-    if _OK.search(t):
-        return "ok"
-    return "unclear"
+    rest = _NOT_HURT.sub(" ", t)            # "no pain", "I don't need help"
+    if _BAD.search(rest):
+        return "help"                       # also "no, I can't get up"
+    yes = bool(_YES.search(rest))
+    no = bool(_NO.search(rest)) or rest != t
+    if yes and no:
+        return "unclear"                    # "yes, I'm fine": ask again
+    return "help" if yes else "ok" if no else "unclear"
 
 
 class FallMonitor:
@@ -130,7 +142,7 @@ class FallMonitor:
         self._asks = 0
         self._ask(ASK_FALL if level == "fall" else ASK_CHECK)
         log.warning("%s from the fall board (%s)", level.upper(), self.reason)
-        threading.Thread(target=self._respond, args=(level, self.reason), daemon=True).start()
+        self._note(self.reason)
 
     def _end(self, reason: str):
         if not self.active:
@@ -140,7 +152,7 @@ class FallMonitor:
         log.info("fall alert ended (%s)", reason)
         try:
             self.diary.log("fall alert", {"recovered": "ended, got up again",
-                                          "user_ok": "ended, said they are okay",
+                                          "user_ok": "ended, said no help was needed",
                                           "manual": "ended, cleared by the family"}.get(reason, "ended"),
                            source="fall01", kind="note")
         except Exception:                                   # noqa: BLE001
@@ -148,25 +160,12 @@ class FallMonitor:
         if was == "fall" and reason == "recovered":
             self.speak("I can see you are up again. Please sit down and rest for a while.")
 
-    def _respond(self, level: str, reason: str):
+    def _note(self, reason: str):
         what = REASONS.get(reason, "a possible fall")
         try:
             self.diary.log("fall sensor", f"warning for {what}", source="fall01", kind="alert")
         except Exception:                                   # noqa: BLE001
             log.exception("diary")
-        if level != "fall":
-            return
-        for dev, st in list(self.home.states.items()):
-            try:
-                if dev.endswith("_light"):
-                    self.home.command(dev, "on", source="rule", wait=False)
-                elif dev == "stove" and st.state != "off":
-                    ok, _ = self.home.command("stove", "off", source="rule")
-                    if ok:
-                        self.diary.log("stove", "cut off automatically after a fall",
-                                       source="rule", kind="alert")
-            except Exception:                               # noqa: BLE001
-                log.exception("could not switch %s after the fall", dev)
 
     # -- to and from the robot's voice ---------------------------------------
 
@@ -179,9 +178,10 @@ class FallMonitor:
         """Hand the question to the voice chat, once."""
         with self._lock:
             q, self._question = self._question, None
-            if q and self.active and time.time() - q["ts"] < QUESTION_FRESH_S:
-                return {"id": q["id"], "text": q["text"], "level": q["level"]}
-            return None
+            if not (q and self.active and time.time() - q["ts"] < QUESTION_FRESH_S):
+                return None
+        self._send({"action": "asking"})    # the board keeps holding its message
+        return {"id": q["id"], "text": q["text"], "level": q["level"]}
 
     def answer(self, text: str) -> dict:
         """The person's reply -> {"say": what PIPER says now, "again": listen again?}"""
@@ -189,30 +189,27 @@ class FallMonitor:
         with self._lock:
             if not self.active:             # they stood up while PIPER was talking
                 return {"say": "", "again": False, "meaning": meaning}
-            level = self.level
-            if meaning in ("unclear", "silence") and self._asks < MAX_ASKS:
+            again = meaning in ("unclear", "silence") and self._asks < MAX_ASKS
+            if again:
                 self._asks += 1
-                return {"say": ASK_AGAIN, "again": True, "meaning": meaning}
-        log.warning("answer to 'are you okay?': %r -> %s", text, meaning)
+        if again:
+            self._send({"action": "asking"})
+            return {"say": ASK_AGAIN, "again": True, "meaning": meaning}
+        log.warning("answer to 'do you need help?': %r -> %s", text, meaning)
 
-        if meaning == "ok" and level == "check":
-            self._send({"action": "user_ok"})       # the board clears it and tells the family
-            say = "I'm glad to hear that. Take your time getting up."
-        elif meaning == "ok":
-            self.notify(f"PIPER asked if they are okay. They answered: \"{text}\". "
-                        "The alert stays on until they stand up or you clear it.")
-            say = ("I'm glad you can talk to me. Please don't rush to get up. "
-                   "I am still asking your family to check on you.")
-        elif meaning == "help":
-            self.notify(f"PIPER asked if they are okay. They need HELP. They said: \"{text}\".")
-            say = "Stay where you are. I am asking your family to come and help you."
+        if meaning == "ok":
+            self._send({"action": "user_ok"})
+            say = "Okay. Take your time getting up. Say Hey Jarvis if you need me."
         else:
-            self.notify("PIPER asked twice if they are okay and got "
-                        + ("NO ANSWER." if meaning == "silence"
-                           else f"no clear answer. It heard: \"{text}\"."))
-            say = "Stay where you are. I am asking your family to come and check on you."
+            words = {"help": f"They need HELP. They said: '{text}'.",
+                     "silence": "PIPER asked twice if they need help. NO ANSWER.",
+                     }.get(meaning, f"PIPER asked twice, no clear answer. It heard: '{text}'.")
+            self._send({"action": "send_alert", "text": self._clean(words)})
+            say = ("Stay where you are. I am asking your family to come and help you."
+                   if meaning == "help" else
+                   "Stay where you are. I am asking your family to come and check on you.")
         try:
-            self.diary.log("fall answer", {"ok": "said they are okay", "help": "asked for help",
+            self.diary.log("fall answer", {"ok": "said no help was needed", "help": "asked for help",
                                            "silence": "did not answer"}.get(meaning, "answer was not clear"),
                            source="voice", kind="note")
         except Exception:                                   # noqa: BLE001
@@ -223,10 +220,13 @@ class FallMonitor:
 
     def notify(self, text: str) -> bool:
         """Send the family a Telegram message. False if the fall board is offline."""
-        # The board reads JSON very simply: no escapes, about 400 bytes of text.
-        clean = re.sub(r"\s+", " ", text.replace('"', "'").replace("\\", "/")).strip()
-        clean = clean.encode("utf-8")[:400].decode("utf-8", "ignore")
-        return self._send({"action": "notify", "text": clean})
+        return self._send({"action": "notify", "text": self._clean(text)})
+
+    @staticmethod
+    def _clean(text: str, limit: int = 300) -> str:
+        """The board reads JSON very simply: no escapes, and a short text."""
+        text = re.sub(r"\s+", " ", text.replace('"', "'").replace("\\", "/")).strip()
+        return text.encode("utf-8")[:limit].decode("utf-8", "ignore")
 
     def _send(self, payload: dict) -> bool:
         if not self.online or not self.home.client.is_connected():

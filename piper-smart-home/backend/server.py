@@ -40,6 +40,7 @@ except ImportError:
 
 import announce
 import config
+import gemini_client
 import pipeline
 from diary import Diary
 from fall_monitor import FallMonitor
@@ -139,6 +140,8 @@ def health():
         "house_online": home.house_online,
         "fall": fall.snapshot(),
         "llm": pipeline.llm_mode(),
+        "llm_failed_calls": gemini_client.fallback_count,   # answered by the simple stub
+        "llm_last_error": gemini_client.last_error,
         "rules": "on" if RULES_ON else "off",
         "server_time": int(time.time()),
     })

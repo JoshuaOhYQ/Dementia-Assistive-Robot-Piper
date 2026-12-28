@@ -49,13 +49,9 @@
     INMP441     VDD -> 3V3   GND -> GND   L/R -> GND
                 SCK -> G19   WS  -> G4    SD  -> G34
 
-    GF1002      5V  -> 5V    GND -> GND          (PAM8403, analog input)
-    (PAM8403)   L   -> D25   G   -> GND          R -> not connected
-                L+ / L- -> speaker. Never connect L- to GND.
-                Start with its volume knob low: the DAC signal is strong.
-
-  The speaker is driven by the ESP32's built-in 8-bit DAC on D25.
-  The DAC borrows I2S unit 0, so the mic uses I2S unit 1.
+    MAX98357A   VIN  -> 5V    GND -> GND    SD  -> 5V  (always on)
+                LRC  -> G25   BCLK -> G26   DIN -> G27
+                Speaker on the + and - outputs. Never connect either to GND.
 */
 
 #include <WiFi.h>
@@ -65,7 +61,6 @@
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <freertos/stream_buffer.h>
-#include "driver/dac_continuous.h"
 // Wi-Fi is set from a phone on the setup page (like the Instructables
 // project), not in the code. secrets.h is no longer used.
 
@@ -104,8 +99,11 @@ const uint16_t SPEAKER_PORT = 5002;
 #define I2S_WS  4
 #define I2S_SD  34
 
-// ---- Amplifier (GF1002 / PAM8403): built-in DAC channel 0 = D25 ----
-#define SPEAKER_VOLUME 0.8f   // 0.0 - 1.0. Lower this (or the knob) if it distorts
+// ---- Amplifier pins (MAX98357A, I2S) ----
+#define AMP_LRC  25
+#define AMP_BCLK 26
+#define AMP_DIN  27
+#define SPEAKER_VOLUME 0.8f   // 0.0 - 1.0. Lower this if it distorts
 
 #define STATUS_LED  2
 #define SAMPLE_RATE 16000
@@ -113,7 +111,7 @@ const uint16_t SPEAKER_PORT = 5002;
 #define GAIN_SHIFT  16   // 16 = no gain, 14 = 4x louder, 13 = 8x. Raise the number if "peak" hits 100 %
 
 // Piper's own rate; every clip carries its real rate in the header,
-// so this is only what the DAC starts at.
+// so this is only what the amplifier starts at.
 #define AMP_START_RATE 22050
 
 #define PLAY_CHUNK       512    // bytes pulled from the socket per write
@@ -132,10 +130,8 @@ const uint16_t SPEAKER_PORT = 5002;
 // cutting chunks out of every sentence.
 #define MIC_BUFFER_BYTES (SAMPLE_RATE * 2 * 2)   // 2 s of 16-bit audio
 
-I2SClass mic(I2S_NUM_1);          // unit 0 is taken by the DAC
-dac_continuous_handle_t dac = NULL;
-uint32_t dacRate = 0;
-uint8_t dacBuf[PLAY_CHUNK / sizeof(int16_t)];
+I2SClass mic(I2S_NUM_0);
+I2SClass amp(I2S_NUM_1);
 
 WiFiClient micClient;
 WiFiClient speakerClient;
@@ -447,51 +443,13 @@ static bool readExact(WiFiClient &client, uint8_t *dst, size_t need, uint32_t ti
   return true;
 }
 
-// (Re)start the DAC at `rate`. It can't change rate while running.
-static bool dacStart(uint32_t rate) {
-  if (dac != NULL && dacRate == rate) return true;
-  if (dac != NULL) {
-    dac_continuous_disable(dac);
-    dac_continuous_del_channels(dac);
-    dac = NULL;
-  }
-  dac_continuous_config_t cfg = {};
-  cfg.chan_mask = DAC_CHANNEL_MASK_CH0;   // D25
-  cfg.desc_num  = 8;
-  cfg.buf_size  = 1024;
-  cfg.freq_hz   = rate;
-  cfg.offset    = 0;
-  cfg.clk_src   = DAC_DIGI_CLK_SRC_DEFAULT;
-  cfg.chan_mode = DAC_CHANNEL_MODE_SIMUL;
-  if (dac_continuous_new_channels(&cfg, &dac) != ESP_OK) { dac = NULL; return false; }
-  if (dac_continuous_enable(dac) != ESP_OK) {
-    dac_continuous_del_channels(dac);
-    dac = NULL;
-    return false;
-  }
-  dacRate = rate;
-  return true;
-}
-
-// 16-bit audio -> the DAC's 8-bit format (0-255, 128 = silence) on D25.
-static bool dacPlay(const int16_t *in, size_t samples) {
+// Play 16-bit samples. Blocks while the I2S buffer is full, which paces it.
+static bool ampPlay(int16_t *pcm16, size_t samples) {
   for (size_t i = 0; i < samples; i++) {
-    int32_t s = (int32_t)(in[i] * SPEAKER_VOLUME);
-    dacBuf[i] = (uint8_t)((s >> 8) + 128);
+    pcm16[i] = (int16_t)(pcm16[i] * SPEAKER_VOLUME);
   }
-  size_t loaded = 0;
-  return dac_continuous_write(dac, dacBuf, samples, &loaded, 1000) == ESP_OK;
-}
-
-// A little silence (mid-level) so the speaker doesn't click.
-static void dacSilence(size_t samples) {
-  memset(dacBuf, 128, sizeof(dacBuf));
-  while (samples > 0) {
-    size_t n = samples < sizeof(dacBuf) ? samples : sizeof(dacBuf);
-    size_t loaded = 0;
-    dac_continuous_write(dac, dacBuf, n, &loaded, 1000);
-    samples -= n;
-  }
+  size_t bytes = samples * sizeof(int16_t);
+  return amp.write((uint8_t *)pcm16, bytes) == bytes;
 }
 
 // One clip: header, audio, then the 0x01 "finished playing" reply.
@@ -516,8 +474,8 @@ static void playClip() {
     return;
   }
 
-  if (!dacStart(rate)) {
-    Serial.printf("[speaker] DAC refused %u Hz.\n", (unsigned)rate);
+  if (!amp.configureTX(rate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO)) {
+    Serial.printf("[speaker] amplifier refused %u Hz.\n", (unsigned)rate);
     speakerClient.stop();
     return;
   }
@@ -539,15 +497,14 @@ static void playClip() {
       firstWrite = millis();
     }
 
-    if (!dacPlay(playBuf, want / sizeof(int16_t))) {
-      Serial.println("[speaker] DAC write failed.");
+    if (!ampPlay(playBuf, want / sizeof(int16_t))) {
+      Serial.println("[speaker] I2S write failed.");
       speakerClient.stop();
       return;
     }
 
     remaining -= want;
   }
-  dacSilence(rate / 50);   // 20 ms of quiet after the last word
 
   // write() only queues audio for DMA. Sit out the clip's real length
   // before answering, or the robot starts listening while the end of
@@ -653,13 +610,6 @@ void setup() {
   digitalWrite(STATUS_LED, LOW);
   xTaskCreatePinnedToCore(ledTask, "led", 2048, NULL, 1, NULL, 0);
 
-  // DAC first: it needs I2S unit 0, so the mic gets unit 1.
-  if (dacStart(AMP_START_RATE)) {
-    dacSilence(AMP_START_RATE / 10);
-  } else {
-    Serial.println("Speaker DAC start FAILED - mic will still work.");
-  }
-
   mic.setPins(I2S_SCK, I2S_WS, -1, I2S_SD);
   if (!mic.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_32BIT,
                  I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT)) {
@@ -667,6 +617,11 @@ void setup() {
     while (true) delay(1000);
   }
 
+  amp.setPins(AMP_BCLK, AMP_LRC, AMP_DIN, -1);
+  if (!amp.begin(I2S_MODE_STD, AMP_START_RATE, I2S_DATA_BIT_WIDTH_16BIT,
+                 I2S_SLOT_MODE_MONO)) {
+    Serial.println("Amplifier I2S begin FAILED - mic will still work.");
+  }
 
   micBuffer = xStreamBufferCreate(MIC_BUFFER_BYTES, 1);
   if (micBuffer == NULL) {

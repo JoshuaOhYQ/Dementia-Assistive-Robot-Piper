@@ -108,6 +108,12 @@ _ON_WORDS = ("turn on", "switch on", "on the", "put on", "light up", "open the l
 _OFF_WORDS = ("turn off", "switch off", "off the", "shut off", "close the light")
 
 
+# Also "turn the fan off", "switch all the lights on"
+_ON_RE = re.compile(r"\b(?:turn|switch|put)\b.{0,30}\bon\b")
+_OFF_RE = re.compile(r"\b(?:turn|switch|shut|put)\b.{0,30}\boff\b")
+_ALL_LIGHTS = re.compile(r"\b(?:all|every|both)\b.{0,12}\b(?:lights?|lamps?)\b")
+
+
 def _match_device(text: str) -> str | None:
     text = text.lower()
     best, best_len = None, 0
@@ -127,6 +133,16 @@ def _offline_stub(user_text: str) -> str:
     if q:
         return json.dumps({"speech": "Let me check my notes.", "commands": [], "query": q})
 
+    on = any(w in t for w in _ON_WORDS) or bool(_ON_RE.search(t))
+    off = any(w in t for w in _OFF_WORDS) or bool(_OFF_RE.search(t))
+    if _ALL_LIGHTS.search(t) and on != off:
+        action = "on" if on else "off"
+        return json.dumps({
+            "speech": f"Okay, turning all the lights {action}.",
+            "commands": [{"device": d, "action": action}
+                         for d in config.DEVICES if d.endswith("_light")],
+        })
+
     device = _match_device(t)
     if device and not config.DEVICES[device].get("voice_control", True):
         # e.g. the stove: never a command, on or off.
@@ -144,13 +160,13 @@ def _offline_stub(user_text: str) -> str:
             "commands": [{"device": "fan", "action": "set", "value": int(m.group(1))}],
         })
 
-    if device and any(w in t for w in _OFF_WORDS):
+    if device and off and not on:
         return json.dumps({
             "speech": f"Okay, turning the {config.DEVICES[device]['friendly']} off.",
             "commands": [{"device": device, "action": "off"}],
         })
 
-    if device and any(w in t for w in _ON_WORDS):
+    if device and on and not off:
         if not config.DEVICES[device]["allow_on"]:
             return json.dumps({
                 "speech": ("I'm not able to switch the stove on for you. "

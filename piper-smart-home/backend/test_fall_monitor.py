@@ -65,11 +65,9 @@ class FallTests(unittest.TestCase):
     def sent(self):
         return [p for t, p, _ in self.home.client.sent if t == "piper/cmd/fall01"]
 
-    def test_fall_lights_on_stove_off_diary_question(self):
+    def test_fall_diary_and_question_but_no_house_commands(self):
         self.event()
-        self.assertEqual({c for c in self.home.commands},
-                         {("living_light", "on", "rule"), ("bedroom_light", "on", "rule"),
-                          ("kitchen_light", "on", "rule"), ("stove", "off", "rule")})
+        self.assertEqual(self.home.commands, [])                # lights and stove untouched
         self.assertIn("Are you okay", self.fall.take_question()["text"])
         self.assertIsNone(self.fall.take_question())            # asked once
         rows = self.diary.events_in("alert", "today")
@@ -101,7 +99,7 @@ class FallTests(unittest.TestCase):
     def test_check_becomes_a_real_fall(self):
         self.event(level="check")
         self.event(level="fall")
-        self.assertIn(("stove", "off", "rule"), self.home.commands)
+        self.assertEqual(self.fall.level, "fall")
 
     def test_okay_after_a_check_clears_it(self):
         self.event(level="check")

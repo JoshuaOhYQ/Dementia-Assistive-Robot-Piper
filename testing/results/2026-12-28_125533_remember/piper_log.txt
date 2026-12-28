@@ -1,0 +1,33 @@
+[memory] ON: C:\Users\yuqia\AppData\Local\Temp\piper_memory_test_i3u9a60s\test_1798433733602303500.db
+[notes] saved: my daughter Mei visits on Sundays
+[notes] saved: my favourite drink is teh tarik
+[notes] saved: my glasses are in the blue drawer
+[notes] saved: my neighbour is Mr Tan
+[notes] saved: I grew up in Ipoh
+[notes] saved: my cat is called Milo
+[notes] saved: my clinic is beside the post office
+[notes] saved: I enjoy old Hokkien songs
+[notes] saved: my walking stick is behind the door
+[notes] saved: my birthday is 3 March
+
+[PIPER ERROR] RuntimeError: Gemini sent an empty reply
+Trying Gemini again...
+
+[PIPER ERROR] RuntimeError: Gemini sent an empty reply
+Trying Gemini again...
+[notes] saved: Tell me a joke
+[notes] saved: Tell me something nice
+[notes] saved: Tell me about the sea
+
+[PIPER ERROR] RuntimeError: Gemini sent an empty reply
+Trying Gemini again...
+[notes] saved: Tell me a short story
+[notes] saved: Thank you, that was nice
+[memory] ON: C:\Users\yuqia\AppData\Local\Temp\piper_memory_test_i3u9a60s\test_1798433733602303500.db
+[memory] ON: C:\Users\yuqia\AppData\Local\Temp\piper_memory_test_i3u9a60s\test_1798434719514064400.db
+
+[PIPER ERROR] RuntimeError: Gemini sent an empty reply
+Trying Gemini again...
+
+[PIPER ERROR] RuntimeError: Gemini sent an empty reply
+Trying Gemini again...

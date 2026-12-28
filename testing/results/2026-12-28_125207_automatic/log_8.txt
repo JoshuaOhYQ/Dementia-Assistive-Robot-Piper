@@ -1,0 +1,24 @@
+FALL from the fall board (long_lie)
+.CHECK from the fall board (sudden_drop)
+FALL from the fall board (sudden_drop)
+.CHECK from the fall board (sitting_on_floor_too_long)
+.FALL from the fall board (sudden_drop)
+answer to 'are you okay?': 'help me' -> help
+.FALL from the fall board (sudden_drop)
+.FALL from the fall board (sudden_drop)
+.FALL from the fall board (sudden_drop)
+FALL from the fall board (sudden_drop)
+.CHECK from the fall board (sudden_drop)
+answer to 'are you okay?': 'my "leg" hurts, help' -> help
+.fall board offline, NOT sent: {'action': 'notify', 'text': 'stove'}
+.CHECK from the fall board (sudden_drop)
+answer to 'are you okay?': "yes I'm fine" -> ok
+.FALL from the fall board (sudden_drop)
+answer to 'are you okay?': "I'm okay" -> ok
+..FALL from the fall board (sudden_drop)
+answer to 'are you okay?': '' -> silence
+..
+----------------------------------------------------------------------
+Ran 14 tests in 2.450s
+
+OK

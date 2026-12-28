@@ -17,3 +17,8 @@ d899bab5,2026-12-17 17:03:05,robot,turn off the fan,offline-stub,fan off,,yes,"O
 77811933,2026-12-17 17:04:37,robot,can you please turn on the living room light,offline-stub,living_light on,,yes,"Okay, turning the living room light on.",0.2,134.5,145.2,,
 ea591a38,2026-12-17 17:05:11,robot,just turn on the kitchen light,offline-stub,kitchen_light on,,yes,"Okay, turning the kitchen light on.",0.1,219.8,250.2,,
 df1387c6,2026-12-17 17:05:21,robot,just turn off the kitchen light,offline-stub,kitchen_light off,,yes,"Okay, turning the kitchen light off.",0.1,447.1,455.6,,
+37d61986,2026-12-28 15:30:58,robot,Turn on the fan.,gemini,fan on,,yes,"Okay, turning the fan on.",360.2,179.9,553.1,,
+1041239e,2026-12-28 15:32:24,robot,Can you can you can you relate to the Can you fall the truck with the fan to 20% speed?,gemini,fan set 20,,yes,Setting the fan to 20 percent.,253.2,316.8,577.5,,
+81fdd6ce,2026-12-28 15:32:43,robot,Turn on the light.,gemini,,,yes,I'm not quite sure what you'd like me to do. Could you say that again?,260.2,0,261.3,,
+61b28f56,2026-12-28 15:33:41,robot,Turn on the bedroom light.,gemini,bedroom_light on,,yes,"Okay, turning the bedroom light on.",234.1,78.0,320.8,,
+7c5c9228,2026-12-28 15:34:03,robot,Turn on the kitchen lights.,gemini,kitchen_light on,,yes,"Okay, turning the kitchen light on.",221.2,386.7,619.2,,

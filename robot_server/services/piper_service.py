@@ -164,6 +164,28 @@ def describe_speaker():
     return "this laptop's speaker"
 
 
+ROBOT_BACK_WAIT = 6.0     # the ESP32 retries a lost speaker link every 3 s
+_robot_gone = False
+
+
+def _play_on_robot(filename):
+    """
+    Robot speaker only: never this PC. After a Wi-Fi drop, wait for the robot
+    to come back and say the sentence again. If it stays away, later sentences
+    don't wait, so PIPER isn't stuck while the robot is off.
+    """
+    global _robot_gone
+    if esp32_speaker_service.play_wav(filename):
+        _robot_gone = False
+        return
+    if not _robot_gone and esp32_speaker_service.wait_for_esp32(ROBOT_BACK_WAIT):
+        if esp32_speaker_service.play_wav(filename):
+            return
+    _robot_gone = True
+    print("[PIPER] NOT SPOKEN: the robot's speaker is not connected "
+          "(check the voice board's power and Wi-Fi).")
+
+
 def _play(filename):
     """
     Play a finished WAV, on the robot's speaker or this PC.
@@ -190,11 +212,8 @@ def _play(filename):
         return
 
     if SPEAKER_SOURCE == "esp32":
-        if esp32_speaker_service.play_wav(filename):
-            return
-
-        # Falling back keeps the robot usable if the ESP32 drops off
-        print("[PIPER] Falling back to the PC speaker.")
+        _play_on_robot(filename)
+        return
 
     global _played_here
     playsound(filename)

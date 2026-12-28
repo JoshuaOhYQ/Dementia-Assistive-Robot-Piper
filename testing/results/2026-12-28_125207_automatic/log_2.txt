@@ -1,0 +1,21 @@
+test_01_log_fills_time_and_kind (__main__.DiaryTest.test_01_log_fills_time_and_kind) ... ok
+test_02_kind_guessing (__main__.DiaryTest.test_02_kind_guessing) ... ok
+test_03_unknown_kind_refused (__main__.DiaryTest.test_03_unknown_kind_refused) ... ok
+test_10_events_between_only_that_kind_and_range (__main__.DiaryTest.test_10_events_between_only_that_kind_and_range) ... ok
+test_11_empty_diary_is_empty_list (__main__.DiaryTest.test_11_empty_diary_is_empty_list) ... ok
+test_12_last_event_exact_match (__main__.DiaryTest.test_12_last_event_exact_match) ... ok
+test_13_last_event_newest_and_none (__main__.DiaryTest.test_13_last_event_newest_and_none) ... ok
+test_14_last_event_with_window (__main__.DiaryTest.test_14_last_event_with_window) ... ok
+test_20_window_bounds (__main__.DiaryTest.test_20_window_bounds) ... ok
+test_21_month_and_year_boundaries (__main__.DiaryTest.test_21_month_and_year_boundaries) ... ok
+test_22_unknown_window_refused (__main__.DiaryTest.test_22_unknown_window_refused) ... ok
+test_23_midnight_belongs_to_new_day_only (__main__.DiaryTest.test_23_midnight_belongs_to_new_day_only) ... ok
+test_24_menus_match_window_bounds (__main__.DiaryTest.test_24_menus_match_window_bounds) ... ok
+test_30_old_helpers_still_work (__main__.DiaryTest.test_30_old_helpers_still_work) ... ok
+test_31_upgrades_an_old_diary (__main__.DiaryTest.test_31_upgrades_an_old_diary) ... ok
+test_32_database_sits_next_to_diary_py (__main__.DiaryTest.test_32_database_sits_next_to_diary_py) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.281s
+
+OK

@@ -1,0 +1,9 @@
+﻿no,time,group,checks,passed,result,file
+1,12:52:45,Smart home: commands and stove rules,29,29,PASS,test_smart_home.py
+2,12:52:46,Diary: what happened and when,16,16,PASS,test_diary.py
+3,12:52:48,Diary: answering questions,32,32,PASS,test_diary_query.py
+4,12:52:52,Memory database,42,42,PASS,test_memory.py
+5,12:52:56,Memory joined to the voice chat,51,51,PASS,tests/test_memory_link.py
+6,12:52:57,Copy to the caregiver website,8,8,PASS,tests/test_cloud_sync.py
+7,12:52:59,Time and date questions,2,2,PASS,tests/test_local_commands.py
+8,12:53:01,Fall alert steps,14,14,PASS,test_fall_monitor.py

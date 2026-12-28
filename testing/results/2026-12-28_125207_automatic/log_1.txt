@@ -1,0 +1,71 @@
+C:\Users\yuqia\Desktop\HOMEWORK\Git\Piper\Dementia-Assistive-Robot-Piper\piper-smart-home\backend\mqtt_compat.py:12: DeprecationWarning: Callback API version 1 is deprecated, update to latest version
+  return mqtt.Client(
+test_10_switch_on_and_confirm (__main__.TestCommands.test_10_switch_on_and_confirm) ... ok
+test_11_switch_off (__main__.TestCommands.test_11_switch_off) ... ok
+test_12_dimmable_set (__main__.TestCommands.test_12_dimmable_set) ... ok
+test_13_unknown_device_rejected_locally (__main__.TestCommands.test_13_unknown_device_rejected_locally) ... ok
+test_14_stove_on_refused_by_backend (__main__.TestCommands.test_14_stove_on_refused_by_backend) ... ok
+test_14b_stove_off_by_voice_refused_by_backend (__main__.TestCommands.test_14b_stove_off_by_voice_refused_by_backend)
+No voice control of the stove at all, not even 'off'. ... ok
+test_15_stove_off_allowed (__main__.TestCommands.test_15_stove_off_allowed) ... ok
+disconnected from broker (rc=0), retrying
+test_01_house_is_online (__main__.TestConnectivity.test_01_house_is_online) ... ok
+test_02_retained_state_received (__main__.TestConnectivity.test_02_retained_state_received) ... ok
+disconnected from broker (rc=0), retrying
+test_40_write_and_read_back (__main__.TestDiary.test_40_write_and_read_back) ... ok
+test_41_formats_for_prompt (__main__.TestDiary.test_41_formats_for_prompt) ... ok
+disconnected from broker (rc=0), retrying
+test_20_valid_command_accepted (__main__.TestLLMValidation.test_20_valid_command_accepted) ... ok
+test_21_hallucinated_device_dropped (__main__.TestLLMValidation.test_21_hallucinated_device_dropped) ... rejected command: unknown device 'garage_door'
+ok
+test_22_stove_on_blocked_at_validator (__main__.TestLLMValidation.test_22_stove_on_blocked_at_validator) ... rejected command: SAFETY: 'stove' is not voice-controlled (action=on)
+ok
+test_22b_stove_off_blocked_at_validator (__main__.TestLLMValidation.test_22b_stove_off_blocked_at_validator) ... rejected command: SAFETY: 'stove' is not voice-controlled (action=off)
+ok
+test_22c_stove_not_offered_to_the_model (__main__.TestLLMValidation.test_22c_stove_not_offered_to_the_model) ... ok
+test_23_command_flood_capped (__main__.TestLLMValidation.test_23_command_flood_capped) ... rejected command: dropped 7 extra commands
+ok
+test_24_parses_fenced_json (__main__.TestLLMValidation.test_24_parses_fenced_json) ... ok
+test_25_survives_garbage (__main__.TestLLMValidation.test_25_survives_garbage) ... ok
+test_26_model_cannot_claim_what_did_not_happen (__main__.TestLLMValidation.test_26_model_cannot_claim_what_did_not_happen)
+If the model says 'turning the stove on', the robot must not repeat it. ... rejected command: SAFETY: 'stove' is not voice-controlled (action=on)
+ok
+disconnected from broker (rc=0), retrying
+test_30_night_path_lighting (__main__.TestRules.test_30_night_path_lighting) ... ok
+test_30b_night_rule_does_not_fight_the_user (__main__.TestRules.test_30b_night_rule_does_not_fight_the_user)
+Regression: at night, with someone in the room, the person switches the ... ok
+test_31_empty_room_light_off (__main__.TestRules.test_31_empty_room_light_off) ... ok
+test_31b_light_just_switched_on_stays_on_in_an_empty_room (__main__.TestRules.test_31b_light_just_switched_on_stays_on_in_an_empty_room)
+Regression 23 Dec: room empty for 10+ min, light switched on by voice, ... ok
+test_32_unattended_stove_warns_then_cuts_off (__main__.TestRules.test_32_unattended_stove_warns_then_cuts_off) ... RULE stove cutoff after 1260s (published=True)
+ok
+disconnected from broker (rc=0), retrying
+test_50_knob_on_is_logged_as_manual (__main__.TestStoveKnobLink.test_50_knob_on_is_logged_as_manual) ... ok
+test_51_pipeline_answers_from_the_knob_event (__main__.TestStoveKnobLink.test_51_pipeline_answers_from_the_knob_event) ... ok
+test_52_house_itself_refuses_a_voice_stove_command (__main__.TestStoveKnobLink.test_52_house_itself_refuses_a_voice_stove_command)
+Third layer: even a raw MQTT command that skips the backend checks ... ok
+test_53_knob_off_is_logged (__main__.TestStoveKnobLink.test_53_knob_off_is_logged) ... ok
+disconnected from broker (rc=0), retrying
+
+----------------------------------------------------------------------
+Ran 29 tests in 36.465s
+
+OK
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=5 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=6 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000028FEBD94D60>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=3 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=4 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000028FEBD94A90>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=9 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=10 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000028FEBD957B0>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=11 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=12 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000028FEBD958A0>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=7 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=8 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000028FEBD94F40>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=13 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed file <_io.TextIOWrapper name=14 encoding='utf-8'>
+<sys>:0: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x0000028FEBD95A80>

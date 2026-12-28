@@ -38,6 +38,12 @@ ESP32_MIC_PORT = int(os.getenv("ESP32_MIC_PORT", "5001"))
 # "both" (PC speaker as well, because a silent amp cannot be detected)
 SPEAKER_SOURCE = os.getenv("SPEAKER_SOURCE", "esp32").lower()
 
+# Makes speech clearer on the robot's small speaker: cuts the bass it can't play
+# (which only muddies the sound) and lifts the 2-5 kHz range that carries the
+# consonants. SPEAKER_CLARITY is that lift in dB: 0 = send the voice unchanged,
+# 6 = normal, 9 = stronger if it is still muffled, 3 if it sounds sharp.
+SPEAKER_CLARITY = float(os.getenv("SPEAKER_CLARITY", "6"))
+
 # TCP port the ESP32 fetches speech audio from
 ESP32_SPEAKER_PORT = int(os.getenv("ESP32_SPEAKER_PORT", "5002"))
 

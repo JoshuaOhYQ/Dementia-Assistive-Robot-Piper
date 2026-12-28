@@ -191,7 +191,7 @@ def play_wav(path):
         if not _waited_once:
             print(
                 "[ESP32 SPEAKER] No ESP32 connected to "
-                f"{server_address()} - using the PC speaker instead."
+                f"{server_address()}."
             )
         _waited_once = True
         return False

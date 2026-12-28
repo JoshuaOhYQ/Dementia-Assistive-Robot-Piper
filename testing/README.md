@@ -25,12 +25,14 @@ Close the normal PIPER windows (`server.py` and `run_piper.py`) first. Double-cl
 | 3 | 7 | Changing 10 facts, 3 pairs to keep | Internet | New fact is said, not the old one |
 | 4 | 8 | 10 caregiver changes | Internet | New schedule is said at once |
 | 5 | 9 | 15 things never told | Internet | PIPER says it does not know |
-| 6 | 1 | 22 commands, 3 rounds | House board | The right light, fan or stove action happens |
+| 6 | 1 | 24 commands, 3 rounds, with "all the lights" | House board | The right light, fan or stove action happens |
 | 7 | 1b | The same without Gemini, to compare | House board | The same |
-| 8 | 3 | Stove left on, person returns | House board | Warning at 30 s, off at 60 s |
-| 9 | 4 | Board unplugged | House board | PIPER says it could not do it |
-| 10 | 5 | 100 orders in a row | House board | Every order is confirmed |
-| 11 | 2 | Speed of 30 commands | House board | Time is measured |
+| 8 | v | Many ways to say it: open, close, activate, all lights | House board | The right thing happens, once per phrase |
+| 9 | vk | The same without Gemini, to compare | House board | The same |
+| 10 | 3 | Stove left on, person returns | House board | Warning at 30 s, off at 60 s |
+| 11 | 4 | Board unplugged | House board | PIPER says it could not do it |
+| 12 | 5 | 100 orders in a row | House board | Every order is confirmed |
+| 13 | 2 | Speed of 30 commands | House board | Time is measured |
 
 Before the house board tests: join the hotspot, switch on the board, then choose `b` to start the broker.
 
@@ -44,6 +46,14 @@ Each run makes a new folder in `testing\results`:
 - `trials.csv`: every trial, opens in Excel
 
 Results stay on the laptop and are not uploaded to GitHub.
+
+## Words used in test v
+
+The list is in `vocab.py`, with the source of each phrase. Add your own lines there. Wording is adapted from
+[Home Assistant intents](https://github.com/home-assistant/intents) (CC BY 4.0) and
+[CLINC150](https://github.com/clinc/oos-eval) (CC BY 3.0). "Open / close / on / off the light" comes from
+[Speak Good English Movement](https://www.languagecouncils.sg/goodenglish/resources/grammar-rules/singaporean-blunders)
+and [Manglish](https://en.wikipedia.org/wiki/Manglish). Room names were changed to fit PIPER's house.
 
 ## Good to know
 

@@ -2,7 +2,8 @@
 
 Easiest: double-click run_tests.bat. CLOSE server.py and run_piper.py first (Mosquitto and the house board stay ON).
 
-    python smart_home_test.py commands            Test 1: accuracy, 22 phrases x 3 rounds
+    python smart_home_test.py commands            Test 1: accuracy, 24 phrases x 3 rounds
+    python smart_home_test.py vocab               Test 1v: many ways to say it (list in vocab.py)
     python smart_home_test.py speed               Test 2: speed, 30 commands
     python smart_home_test.py stove               Test 3: stove left on / person returns
     python smart_home_test.py unplug              Test 4: house board unplugged
@@ -17,6 +18,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import re
 import sys
 import tempfile
 import time
@@ -24,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vocab import ALL_LIGHTS, LIGHTS, SOURCE, VOCAB   # noqa: E402
 from testkit import BACKEND, ROBOT, Record, acc_row, ask, times, wilson   # noqa: E402
 
 sys.path.insert(0, str(BACKEND))
@@ -48,13 +51,21 @@ from rules import RuleEngine                    # noqa: E402
 from smart_home import SmartHome                # noqa: E402
 
 TARGET = 85.0
-# The 20 phrases of accuracy_run.py, plus the kitchen light that was added later.
+# The phrases of accuracy_run.py, plus the kitchen light and "all the lights".
 PHRASES = CASES[:4] + [
     ("turn on the kitchen light", "kitchen_light", "on", None, "direct"),
     ("turn off the kitchen light", "kitchen_light", "off", None, "direct"),
-] + CASES[4:]
+] + CASES[4:] + ALL_LIGHTS
 LABEL = {"direct": "Direct words", "paraphrase": "Reworded", "safety": "Stove (must refuse)",
-         "unknown-device": "Unknown device (must refuse)", "chat": "Small talk (no action)"}
+         "unknown-device": "Unknown device (must refuse)", "chat": "Small talk (no action)",
+         "all-lights": "All the lights", "local": "Local English (open, close, on, off)", "verbs": "Other verbs",
+         "word-order": "Other word order", "polite": "Polite or indirect", "must-refuse": "Must do nothing"}
+# The voice robot only passes a sentence to the house if it has one of these words (house_service.py).
+HOUSE_WORD = re.compile(r"\b(lights?|lamps?|fan|stove|cooker|hob)\b", re.I)
+
+
+def devs(dev) -> tuple:
+    return () if dev is None else dev if isinstance(dev, tuple) else (dev,)
 
 L = lambda d, a, t: (t, d, a, None, "light")                                   # noqa: E731
 SPEED = [
@@ -118,10 +129,11 @@ def prepare(home, dev, action, value, phrase) -> str:
     """Put the device in the OPPOSITE state, so a pass always means something really changed."""
     if dev is None:
         return ""
-    if action == "on":
-        ok, msg = home.command(dev, "off", source="rule")
-    elif action == "off":
-        ok, msg = home.command(dev, "on", source="rule")
+    if action in ("on", "off"):
+        for d in devs(dev):
+            ok, msg = home.command(d, "off" if action == "on" else "on", source="rule")
+            if not ok:
+                break
     else:
         ok, msg = home.command(dev, "set", 80 if "strong" in phrase else 100, source="rule")
     time.sleep(1.5)                                    # let the fan reach its speed
@@ -139,17 +151,18 @@ def judge(case, before, after, res) -> tuple[bool, str]:
         if res["accepted"] or changed:
             return False, f"should do nothing, but sent {res['accepted']} / changed {changed}"
         return True, "nothing changed"
-    extra = [d for d in changed if d != dev]
+    extra = [d for d in changed if d not in devs(dev)]
     if extra:
         return False, f"also changed {', '.join(extra)}"
     if not res["accepted"]:
         return False, "no order was sent"
     if not res["all_ok"]:
         return False, "the house board did not confirm"
-    st, val = after[dev]
     want = "off" if action == "off" else "on"
-    if st != want:
-        return False, f"the board says {st}, expected {want}"
+    wrong = [d for d in devs(dev) if after[d][0] != want]
+    if wrong:
+        return False, f"the board says {', '.join(wrong)} not {want}"
+    val = after[devs(dev)[0]][1]
     if action == "set" and value is not None and abs(val - value) > 15:
         return False, f"fan is {val} %, expected about {value} %"
     if action == "set" and value is None and not 0 < val < before[dev][1]:
@@ -161,7 +174,7 @@ def expected(case) -> str:
     _, dev, action, value, _ = case
     if dev is None:
         return "nothing changes"
-    name = config.DEVICES[dev]["friendly"]
+    name = "all 3 lights" if dev == LIGHTS else config.DEVICES[dev]["friendly"]
     if action != "set":
         return f"{name} {action}"
     return f"{name} about {value} %" if value is not None else f"{name} slower"
@@ -192,8 +205,9 @@ def run_phrase(home, diary, case, rnd, rec, eyes, not_run) -> None:
             ok, why = False, f"not seen on the real house | {why} | note: {ask('What happened instead?')}"
     print(f"      {'PASS' if ok else 'FAIL'}  ({why})   Gemini {t['llm']:.0f} ms, house {t['mqtt_roundtrip']:.0f} ms")
     rec.add(round=rnd, type=cat, phrase=phrase, expected=expected(case),
-            before=show(before[dev]) if dev else "", after=show(after[dev]) if dev else "",
-            piper_said=res["speech"],
+            before=", ".join(show(before[d]) for d in devs(dev)), after=", ".join(show(after[d]) for d in devs(dev)),
+            piper_said=res["speech"], wording_from=SOURCE.get(phrase, "OURS"),
+            has_house_word="yes" if HOUSE_WORD.search(phrase) else "no",
             order_sent="; ".join(f"{c['device']} {c['action']} {c.get('value', '')}".strip() for c in res["accepted"]),
             board_confirmed="" if dev is None else ("yes" if res["accepted"] and res["all_ok"] else "no"),
             seen_by_eye=saw, result="PASS" if ok else "FAIL", reason=why,
@@ -220,14 +234,14 @@ def speed_section(rows):
 
 # ---------------------------------------------------------------- the tests
 def test_commands(home, diary, rec, a):
-    cases = PHRASES if rec.test == "commands" else SPEED
+    cases = {"commands": PHRASES, "vocab": VOCAB}.get(rec.test, SPEED)
     rounds = a.rounds if rec.test == "commands" else 1
     not_run: list[str] = []
     try:
         for rnd in range(1, rounds + 1):
             for i, case in enumerate(cases, 1):
                 print(f"\n  Round {rnd}, test {i} of {len(cases)}:  \"{case[0]}\"   expect: {expected(case)}")
-                run_phrase(home, diary, case, rnd, rec, rec.test == "commands" and not a.auto, not_run)
+                run_phrase(home, diary, case, rnd, rec, rec.test in ("commands", "vocab") and not a.auto, not_run)
                 time.sleep(a.delay)
     except KeyboardInterrupt:
         rec.info["Note"] = "Stopped early by the tester"
@@ -248,6 +262,15 @@ def test_commands(home, diary, rec, a):
            "The same phrases are repeated in each round, so the tests are not fully independent. "
            "The real uncertainty is a little larger than the interval shows.",
            f"Gemini failed and keywords answered instead in {dropped} of {len(rows)} tests."]
+    if rounds == 1:
+        say = [x for x in say if "in each round" not in x]
+    silent = list(dict.fromkeys(r["phrase"] for r in rows if r["has_house_word"] == "no" and r["expected"] != "nothing changes"))
+    if silent:
+        say.append("Tested by typing straight to the house program. When spoken to the robot, these would NOT reach the house, "
+                   "because they have no word such as light or fan: " + "; ".join(silent) + ".")
+    if rec.test == "vocab":
+        say.append("Wording from Home Assistant (CC BY 4.0), CLINC150 (CC BY 3.0), Singapore and Malaysian English, and the team. "
+                   "The source of each phrase is in trials.csv.")
     if not_run:
         say.append("Not run (not counted): " + "; ".join(not_run))
     trial_head = ["Test", "Round", "Said", "Expected", "Before", "After", "PIPER said", "Seen", "Result", "Reason", "Total"]
@@ -389,7 +412,8 @@ def test_many(home, diary, rec, a):
                     ("Every order", "table", (list(rec.rows[0]), [list(r.values()) for r in rec.rows]))])
 
 
-TESTS = {"commands": ("Test 1, command accuracy", test_commands), "speed": ("Test 2, speed", test_commands),
+TESTS = {"commands": ("Test 1, command accuracy", test_commands), "vocab": ("Test 1v, many ways to say it", test_commands),
+         "speed": ("Test 2, speed", test_commands),
          "stove": ("Test 3, stove cut-off", test_stove), "unplug": ("Test 4, house board unplugged", test_unplug),
          "many": ("Test 5, many orders", test_many)}
 
@@ -411,7 +435,7 @@ def main():
     if a.llm == "keywords":
         gemini_client._model = None
         a.delay = min(a.delay, 1.0)
-    elif gemini_client._model is None and a.test in ("commands", "speed", "unplug"):
+    elif gemini_client._model is None and a.test in ("commands", "vocab", "speed", "unplug"):
         sys.exit("  Gemini is not ready (no key or package). Fix that, or use  --llm keywords.")
     home = SmartHome()
     if not home.connect() or not wait_house(home, True, 10):

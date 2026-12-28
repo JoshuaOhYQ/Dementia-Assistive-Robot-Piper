@@ -1,0 +1,75 @@
+[memory] ON: C:\Users\yuqia\AppData\Local\Temp\tmpuo5j830r\memory_link_test.db
+
+[PIPER ERROR] RuntimeError: Gemini sent an empty reply
+Trying Gemini again...
+[notes] saved: I went to the market today
+[notes] saved: I had two coffees today
+[notes] saved: tell me something nice number 0
+[notes] saved: tell me something nice number 1 (replaces: ['tell me something nice number 0'])
+[notes] saved: tell me something nice number 2 (replaces: ['tell me something nice number 1'])
+[notes] saved: tell me something nice number 3 (replaces: ['tell me something nice number 2'])
+[notes] saved: tell me something nice number 4 (replaces: ['tell me something nice number 3'])
+[notes] saved: tell me something nice number 5 (replaces: ['tell me something nice number 4'])
+[notes] saved: tell me something nice number 6 (replaces: ['tell me something nice number 5'])
+[notes] saved: tell me something nice number 7 (replaces: ['tell me something nice number 6'])
+[notes] saved: tell me something nice number 8 (replaces: ['tell me something nice number 7'])
+[notes] saved: tell me something nice number 9 (replaces: ['tell me something nice number 8'])
+[notes] saved: tell me something nice number 10 (replaces: ['tell me something nice number 9'])
+[notes] saved: tell me something nice number 11 (replaces: ['tell me something nice number 10'])
+[notes] saved: tell me something nice number 12 (replaces: ['tell me something nice number 11'])
+[notes] saved: tell me something nice number 13 (replaces: ['tell me something nice number 12'])
+[notes] saved: tell me something nice number 14 (replaces: ['tell me something nice number 13'])
+[notes] saved: tell me something nice number 15 (replaces: ['tell me something nice number 14'])
+[notes] saved: tell me something nice number 16 (replaces: ['tell me something nice number 15'])
+[notes] saved: tell me something nice number 17 (replaces: ['tell me something nice number 16'])
+[notes] saved: tell me something nice number 18 (replaces: ['tell me something nice number 17'])
+[notes] saved: tell me something nice number 19 (replaces: ['tell me something nice number 18'])
+[notes] saved: tell me something nice number 20 (replaces: ['tell me something nice number 19'])
+[notes] saved: tell me something nice number 21 (replaces: ['tell me something nice number 20'])
+[notes] saved: tell me something nice number 22 (replaces: ['tell me something nice number 21'])
+[notes] saved: tell me something nice number 23 (replaces: ['tell me something nice number 22'])
+[notes] saved: tell me something nice number 24 (replaces: ['tell me something nice number 23'])
+[notes] saved: tell me something nice number 25 (replaces: ['tell me something nice number 24'])
+[notes] saved: tell me something nice number 26 (replaces: ['tell me something nice number 25'])
+[notes] saved: tell me something nice number 27 (replaces: ['tell me something nice number 26'])
+[notes] saved: tell me something nice number 28 (replaces: ['tell me something nice number 27'])
+[notes] saved: tell me something nice number 29 (replaces: ['tell me something nice number 28'])
+[notes] saved: tell me something nice number 30 (replaces: ['tell me something nice number 29'])
+[notes] saved: tell me something nice number 31 (replaces: ['tell me something nice number 30'])
+[notes] saved: tell me something nice number 32 (replaces: ['tell me something nice number 31'])
+[notes] saved: tell me something nice number 33 (replaces: ['tell me something nice number 32'])
+[notes] saved: tell me something nice number 34 (replaces: ['tell me something nice number 33'])
+[notes] saved: tell me something nice number 35 (replaces: ['tell me something nice number 34'])
+[notes] saved: tell me something nice number 36 (replaces: ['tell me something nice number 35'])
+[notes] saved: tell me something nice number 37 (replaces: ['tell me something nice number 36'])
+[notes] saved: tell me something nice number 38 (replaces: ['tell me something nice number 37'])
+[notes] saved: tell me something nice number 39 (replaces: ['tell me something nice number 38'])
+
+[PIPER ERROR] ConnectionError: no internet
+[notes] saved: I am allergic to peanuts
+[notes] saved: I like to feel the sun every morning
+[notes] saved: My daughter is a nurse
+[notes] saved: my knee hurts when it rains
+[notes] saved: I take my medicine three times a day
+[notes] saved: my medicine is now only twice a day (replaces: ['I take my medicine three times a day'])
+[notes] saved: I have two pets, one fish and one dog
+[notes] saved: he was so happy
+[notes] saved: I take my medicine three times a day
+[notes] saved: my medicine is at noon (replaces: ['I take my medicine three times a day'])
+
+[PIPER ERROR] ConnectionError: no internet
+Trying Gemini again...
+
+[PIPER ERROR] ConnectionError: no internet
+
+[PIPER ERROR] RuntimeError: Gemini sent an empty reply
+Trying Gemini again...
+
+[PIPER ERROR] RuntimeError: Gemini sent an empty reply
+
+[PIPER] Left out Gemini's follow-up: You should take 2 tablets now.
+...................................................
+----------------------------------------------------------------------
+Ran 51 tests in 3.709s
+
+OK

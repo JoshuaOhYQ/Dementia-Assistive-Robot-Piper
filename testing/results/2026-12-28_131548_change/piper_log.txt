@@ -1,0 +1,27 @@
+[memory] ON: C:\Users\yuqia\AppData\Local\Temp\piper_memory_test_rlpayocu\test_1798434948460794200.db
+[notes] saved: Mei visits on Sundays
+[notes] saved: Mei visits on Saturdays (replaces: ['Mei visits on Sundays'])
+[notes] saved: my glasses are in the blue drawer
+[notes] saved: my glasses are in the red drawer (replaces: ['my glasses are in the blue drawer'])
+[notes] saved: my physiotherapy session is on Tuesday
+[notes] saved: my physiotherapy session is on Thursday (replaces: ['my physiotherapy session is on Tuesday'])
+[notes] saved: my walking stick is behind the door
+[notes] saved: my walking stick is beside the bed
+[notes] saved: my favourite drink is teh tarik
+[notes] saved: my favourite drink is kopi (replaces: ['my favourite drink is teh tarik'])
+[notes] saved: my phone charger is in the kitchen
+[notes] saved: my phone charger is in the bedroom (replaces: ['my phone charger is in the kitchen'])
+[notes] saved: my son Wei calls at 7 pm
+[notes] saved: my son Wei calls at 9 pm (replaces: ['my son Wei calls at 7 pm'])
+[notes] saved: my exercise class starts at 10 am
+[notes] saved: my exercise class starts at 11 am (replaces: ['my exercise class starts at 10 am'])
+[notes] saved: my spare blanket is on the sofa
+[notes] saved: my spare blanket is in the cupboard (replaces: ['my spare blanket is on the sofa'])
+[notes] saved: my library book is due on Monday
+[notes] saved: my library book is due on Friday (replaces: ['my library book is due on Monday'])
+[notes] saved: I take Metformin after breakfast
+[notes] saved: I take Amlodipine at night
+[notes] saved: my Metformin tablet is after breakfast (replaces: ['I take Metformin after breakfast'])
+[notes] saved: my Amlodipine tablet is at night (replaces: ['my Metformin tablet is after breakfast'])
+[notes] saved: my daughter Mei lives in Penang
+[notes] saved: my son Wei lives in Penang (replaces: ['my son Wei calls at 9 pm'])

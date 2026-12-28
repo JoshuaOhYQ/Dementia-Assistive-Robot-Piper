@@ -1,0 +1,7 @@
+[memory] ON: C:\Users\yuqia\Desktop\HOMEWORK\Git\Piper\Dementia-Assistive-Robot-Piper\piper-smart-home\backend\piper_diary.db
+..
+----------------------------------------------------------------------
+Ran 2 tests in 0.988s
+
+OK
+<sys>:0: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x000001EC475C53F0>

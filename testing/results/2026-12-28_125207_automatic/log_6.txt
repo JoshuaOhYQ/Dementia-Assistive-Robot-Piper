@@ -1,0 +1,6 @@
+[memory] ON: C:\Users\yuqia\AppData\Local\Temp\tmppr95n_pw\cloud_sync_test.db
+........
+----------------------------------------------------------------------
+Ran 8 tests in 0.189s
+
+OK

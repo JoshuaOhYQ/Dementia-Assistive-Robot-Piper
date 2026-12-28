@@ -1,0 +1,41 @@
+test_10_no_medicine_is_honest_and_safe (__main__.TestAnswers.test_10_no_medicine_is_honest_and_safe) ... ok
+test_11_medicine_times (__main__.TestAnswers.test_11_medicine_times) ... ok
+test_12_device_with_live_state (__main__.TestAnswers.test_12_device_with_live_state) ... ok
+test_13_failed_command_described_honestly (__main__.TestAnswers.test_13_failed_command_described_honestly) ... ok
+test_14_alerts (__main__.TestAnswers.test_14_alerts) ... ok
+test_15_house_offline_gives_no_live_state (__main__.TestAnswers.test_15_house_offline_gives_no_live_state) ... ok
+test_01_good_query (__main__.TestGatekeeper.test_01_good_query) ... ok
+test_02_missing_window_means_today (__main__.TestGatekeeper.test_02_missing_window_means_today) ... ok
+test_03_refuses_anything_off_the_menu (__main__.TestGatekeeper.test_03_refuses_anything_off_the_menu) ... ok
+test_04_thing_fills_in_kind (__main__.TestGatekeeper.test_04_thing_fills_in_kind) ... ok
+test_40_evening_medicine_never_counts_the_morning_dose (__main__.TestRealGeminiMisses.test_40_evening_medicine_never_counts_the_morning_dose) ... ok
+test_41_named_unsupported_time_beats_today (__main__.TestRealGeminiMisses.test_41_named_unsupported_time_beats_today) ... ok
+test_42_model_window_kept_when_person_names_none (__main__.TestRealGeminiMisses.test_42_model_window_kept_when_person_names_none) ... ok
+test_43_note_with_off_menu_thing_is_answered (__main__.TestRealGeminiMisses.test_43_note_with_off_menu_thing_is_answered) ... ok
+test_44_note_about_something_never_noted_is_not_padded (__main__.TestRealGeminiMisses.test_44_note_about_something_never_noted_is_not_padded) ... ok
+test_45_visit_finds_visitor_and_vague_question_lists_all (__main__.TestRealGeminiMisses.test_45_visit_finds_visitor_and_vague_question_lists_all) ... ok
+test_46_topic_words (__main__.TestRealGeminiMisses.test_46_topic_words) ... ok
+test_47_unnamed_light_covers_every_light_not_the_fan (__main__.TestRealGeminiMisses.test_47_unnamed_light_covers_every_light_not_the_fan) ... ok
+test_48_busy_gemini_is_tried_again (__main__.TestRealGeminiMisses.test_48_busy_gemini_is_tried_again) ... Gemini busy (503 UNAVAILABLE. high demand) — trying again
+ok
+test_20_the_yesterday_bug_is_fixed (__main__.TestRouting.test_20_the_yesterday_bug_is_fixed) ... ok
+test_21_tell_then_ask (__main__.TestRouting.test_21_tell_then_ask) ... ok
+test_22_gemini_query_is_used_and_its_speech_ignored (__main__.TestRouting.test_22_gemini_query_is_used_and_its_speech_ignored) ... ok
+test_23_gemini_answers_from_memory_safety_net_catches_it (__main__.TestRouting.test_23_gemini_answers_from_memory_safety_net_catches_it) ... ok
+test_24_bad_window_refused (__main__.TestRouting.test_24_bad_window_refused) ... ok
+test_24b_unsupported_time_refused_even_offline (__main__.TestRouting.test_24b_unsupported_time_refused_even_offline) ... ok
+test_24c_unsure_statement_is_checked_not_logged (__main__.TestRouting.test_24c_unsure_statement_is_checked_not_logged) ... ok
+test_24d_stove_events_listed_in_order (__main__.TestRouting.test_24d_stove_events_listed_in_order) ... ok
+test_25_empty_query_on_chat_is_ignored (__main__.TestRouting.test_25_empty_query_on_chat_is_ignored) ... ok
+test_26_commands_win_over_query (__main__.TestRouting.test_26_commands_win_over_query) ... ok
+test_26b_no_voice_control_of_the_stove (__main__.TestRouting.test_26b_no_voice_control_of_the_stove) ... rejected command: SAFETY: 'stove' is not voice-controlled (action=off)
+rejected command: SAFETY: 'stove' is not voice-controlled (action=off)
+rejected command: SAFETY: 'stove' is not voice-controlled (action=off)
+ok
+test_27_stove_on_refused (__main__.TestRouting.test_27_stove_on_refused) ... ok
+test_28_commands_still_work_and_are_logged (__main__.TestRouting.test_28_commands_still_work_and_are_logged) ... ok
+
+----------------------------------------------------------------------
+Ran 32 tests in 2.103s
+
+OK

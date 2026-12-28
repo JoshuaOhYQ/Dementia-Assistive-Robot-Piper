@@ -35,7 +35,7 @@ import numpy as np
 if __name__ == "__main__" and __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from config import ESP32_SPEAKER_PORT
+from config import ESP32_SPEAKER_PORT, SPEAKER_CLARITY
 from services import mdns_service
 
 
@@ -174,6 +174,34 @@ def read_wav(path):
     return samples, rate
 
 
+def _peak_eq(rate, freq, gain_db, q):
+    """One equaliser band (RBJ biquad) as a scipy sos row."""
+    a = 10 ** (gain_db / 40)
+    w = 2 * np.pi * freq / rate
+    alpha = np.sin(w) / (2 * q)
+    b = [1 + alpha * a, -2 * np.cos(w), 1 - alpha * a]
+    d = [1 + alpha / a, -2 * np.cos(w), 1 - alpha / a]
+    return [[*(x / d[0] for x in b), 1.0, d[1] / d[0], d[2] / d[0]]]
+
+
+def make_clearer(samples, rate, clarity_db=None):
+    """Shape speech for a small speaker (see SPEAKER_CLARITY in config.py)."""
+    clarity_db = SPEAKER_CLARITY if clarity_db is None else clarity_db
+    if clarity_db <= 0 or len(samples) == 0:
+        return samples
+    from scipy.signal import butter, sosfilt
+
+    x = samples.astype(np.float64) / 32768
+    x = sosfilt(butter(2, 220, "highpass", fs=rate, output="sos"), x)
+    x = sosfilt(_peak_eq(rate, 400, -clarity_db / 2, 1.0), x)     # "boxy" sound
+    x = sosfilt(_peak_eq(rate, 3200, clarity_db, 0.7), x)         # consonants
+    # Same peak as before, so it can never clip
+    peak, before = np.abs(x).max(), np.abs(samples.astype(np.float64)).max() / 32768
+    if peak > 0:
+        x *= min(before, 0.98) / peak
+    return (x * 32767).astype("<i2")
+
+
 def play_wav(path):
     """
     Send a WAV file to the ESP32 and wait until it has finished playing.
@@ -200,6 +228,7 @@ def play_wav(path):
 
     try:
         samples, rate = read_wav(path)
+        samples = make_clearer(samples, rate)
     except (OSError, ValueError) as e:
         print(f"[ESP32 SPEAKER] Cannot read {path}: {e}")
         return False

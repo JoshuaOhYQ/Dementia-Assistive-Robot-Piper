@@ -36,6 +36,9 @@ Close the normal PIPER windows (`server.py` and `run_piper.py`) first. Double-cl
 
 Before the house board tests: join the hotspot, switch on the board, then choose `b` to start the broker.
 
+No house board with you? Choose `b`, then `s` to start a pretend house, then run `1`, `1b`, `v`, `vk`. Answer `n` when
+asked if it is the real house board. This checks understanding only. Repeat on the real board for the final result.
+
 After each answer the script says PASS or FAIL. Press Enter if you agree, or `n` to change it and say why.
 
 ## Results

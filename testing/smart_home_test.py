@@ -241,7 +241,7 @@ def test_commands(home, diary, rec, a):
         for rnd in range(1, rounds + 1):
             for i, case in enumerate(cases, 1):
                 print(f"\n  Round {rnd}, test {i} of {len(cases)}:  \"{case[0]}\"   expect: {expected(case)}")
-                run_phrase(home, diary, case, rnd, rec, rec.test in ("commands", "vocab") and not a.auto, not_run)
+                run_phrase(home, diary, case, rnd, rec, rec.test in ("commands", "vocab") and not a.auto and rec.info["House"].startswith("Real"), not_run)
                 time.sleep(a.delay)
     except KeyboardInterrupt:
         rec.info["Note"] = "Stopped early by the tester"

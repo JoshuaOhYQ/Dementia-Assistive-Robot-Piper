@@ -21,6 +21,7 @@ echo   9  Things PIPER was never told
 echo.
 echo   SMART HOME (needs internet, broker and house board)
 echo   b  Start the broker (Mosquitto)
+echo   s  Start the pretend house (only when the real board is OFF)
 echo   1  Accuracy of commands
 echo   1b Accuracy without Gemini (keywords)
 echo   v  Many ways to say it (open, close, all lights...)
@@ -47,6 +48,7 @@ if "%N%"=="7" "%PY%" memory_test.py change
 if "%N%"=="8" "%PY%" memory_test.py caregiver
 if "%N%"=="9" "%PY%" memory_test.py unknown
 if /i "%N%"=="b" call :broker
+if /i "%N%"=="s" start "PIPER pretend house - keep open" /D "%~dp0..\piper-smart-home\sim" "%PY%" virtual_house.py
 if /i "%N%"=="r" (
   if not exist results mkdir results
   start "" results

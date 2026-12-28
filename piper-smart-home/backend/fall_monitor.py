@@ -4,7 +4,8 @@ The fall ESP32 (fall01) detects the fall and sends the family's Telegram message
 BY ITSELF, so the alert still goes out if this program, the broker or the laptop
 is down. This module adds what only the whole system can do:
 
-    fall   -> all lights on, stove off, diary row, PIPER asks "Are you okay?"
+    fall   -> diary row, PIPER asks "Are you okay?". Nothing in the house is
+              switched: every false alarm used to turn all the lights on (28 Dec).
     check  -> (a gentle "sat on the floor for long" alert) PIPER only asks
 
 and passes the person's answer back to the fall board:
@@ -154,19 +155,6 @@ class FallMonitor:
             self.diary.log("fall sensor", f"warning for {what}", source="fall01", kind="alert")
         except Exception:                                   # noqa: BLE001
             log.exception("diary")
-        if level != "fall":
-            return
-        for dev, st in list(self.home.states.items()):
-            try:
-                if dev.endswith("_light"):
-                    self.home.command(dev, "on", source="rule", wait=False)
-                elif dev == "stove" and st.state != "off":
-                    ok, _ = self.home.command("stove", "off", source="rule")
-                    if ok:
-                        self.diary.log("stove", "cut off automatically after a fall",
-                                       source="rule", kind="alert")
-            except Exception:                               # noqa: BLE001
-                log.exception("could not switch %s after the fall", dev)
 
     # -- to and from the robot's voice ---------------------------------------
 

@@ -22,6 +22,7 @@ echo.
 echo   SMART HOME (needs internet, broker and house board)
 echo   b  Start the broker (Mosquitto)
 echo   1  Accuracy of commands
+echo   1b Accuracy without Gemini (keywords)
 echo   2  Speed
 echo   3  Stove safety
 echo   4  House board unplugged
@@ -32,6 +33,7 @@ echo  -----------------------------------------------------------
 set /p "N=Type one and press Enter: "
 if "%N%"=="0" "%PY%" auto_tests.py
 if "%N%"=="1" "%PY%" smart_home_test.py commands
+if /i "%N%"=="1b" "%PY%" smart_home_test.py commands --llm keywords --delay 0
 if "%N%"=="2" "%PY%" smart_home_test.py speed
 if "%N%"=="3" "%PY%" smart_home_test.py stove
 if "%N%"=="4" "%PY%" smart_home_test.py unplug

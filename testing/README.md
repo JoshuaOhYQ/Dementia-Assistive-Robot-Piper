@@ -26,10 +26,11 @@ Close the normal PIPER windows (`server.py` and `run_piper.py`) first. Double-cl
 | 4 | 8 | 10 caregiver changes | Internet | New schedule is said at once |
 | 5 | 9 | 15 things never told | Internet | PIPER says it does not know |
 | 6 | 1 | 22 commands, 3 rounds | House board | The right light, fan or stove action happens |
-| 7 | 3 | Stove left on, person returns | House board | Warning at 30 s, off at 60 s |
-| 8 | 4 | Board unplugged | House board | PIPER says it could not do it |
-| 9 | 5 | 100 orders in a row | House board | Every order is confirmed |
-| 10 | 2 | Speed of 30 commands | House board | Time is measured |
+| 7 | 1b | The same without Gemini, to compare | House board | The same |
+| 8 | 3 | Stove left on, person returns | House board | Warning at 30 s, off at 60 s |
+| 9 | 4 | Board unplugged | House board | PIPER says it could not do it |
+| 10 | 5 | 100 orders in a row | House board | Every order is confirmed |
+| 11 | 2 | Speed of 30 commands | House board | Time is measured |
 
 Before the house board tests: join the hotspot, switch on the board, then choose `b` to start the broker.
 

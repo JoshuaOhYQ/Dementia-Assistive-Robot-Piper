@@ -5,10 +5,10 @@ Test numbers match the test plan.
 
 ## Set up (once)
 
-1. Open Command Prompt and type:
+1. Open PowerShell and type:
 
    ```
-   cd %USERPROFILE%
+   cd $HOME
    git clone --depth 1 -b testing https://github.com/JoshuaOhYQ/Dementia-Assistive-Robot-Piper.git Piper-Testing
    ```
 
@@ -20,7 +20,7 @@ Close the normal PIPER windows (`server.py` and `run_piper.py`) first. Double-cl
 
 | Order | Choose | Test | Needs | Passes when |
 |---|---|---|---|---|
-| 1 | 0 | Automatic checks | Laptop | Every check passes |
+| 1 | 0 | Automatic checks | Broker on (choose `b`), house board off | Every check passes |
 | 2 | 6 | Remembering 10 facts | Internet | PIPER says the fact |
 | 3 | 7 | Changing 10 facts, 3 pairs to keep | Internet | New fact is said, not the old one |
 | 4 | 8 | 10 caregiver changes | Internet | New schedule is said at once |

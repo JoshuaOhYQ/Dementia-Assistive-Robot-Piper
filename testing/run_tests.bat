@@ -11,7 +11,7 @@ set "N="
 echo.
 echo  PIPER TESTS
 echo  -----------------------------------------------------------
-echo   0  Automatic checks                     laptop only
+echo   0  Automatic checks    broker on (b), house board off
 echo.
 echo   MEMORY (needs internet)
 echo   6  Remembering facts

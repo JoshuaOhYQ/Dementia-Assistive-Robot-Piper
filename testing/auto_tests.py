@@ -1,9 +1,11 @@
 """Test 0: runs the automatic checks already in the project and records how many pass.
 
-No robot, no board and no internet needed.      python auto_tests.py
+Needs the broker (Mosquitto) ON and the house board OFF: it uses a simulated house.
+No robot and no internet needed.      python auto_tests.py
 """
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -20,8 +22,14 @@ SUITES = [("Smart home: commands and stove rules", BACKEND, "test_smart_home.py"
           ("Time and date questions", ROBOT, "tests/test_local_commands.py"),
           ("Fall alert steps", BACKEND, "test_fall_monitor.py")]
 
+try:
+    socket.create_connection(("localhost", 1883), 3).close()
+except OSError:
+    sys.exit("  The broker is not running. Type b in the menu to start it, then run test 0 again.")
+print("  The house board must be OFF for this test. It uses a simulated house. Takes about 1 minute.\n")
+
 rec = Record("automatic", {"Test": "Test 0, automatic checks", "Date": f"{datetime.now():%d %b %Y, %H:%M}",
-                           "Type": "Software only (no robot, no board, no internet)"})
+                           "Type": "Software only (simulated house, no board, no internet)"})
 folder = tempfile.mkdtemp(prefix="piper_auto_")
 total = bad = 0
 for i, (name, where, file) in enumerate(SUITES):

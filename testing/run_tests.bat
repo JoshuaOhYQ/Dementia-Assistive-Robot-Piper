@@ -28,6 +28,7 @@ echo   v  Many ways to say it (open, close, all lights...)
 echo   vk The same without Gemini (keywords)
 echo   2  Speed
 echo   3  Stove safety
+echo   3w Stove warning only (5 trials, left alone)
 echo   4  House board unplugged
 echo   5  100 orders in a row
 echo.
@@ -41,6 +42,7 @@ if /i "%N%"=="v" "%PY%" smart_home_test.py vocab
 if /i "%N%"=="vk" "%PY%" smart_home_test.py vocab --llm keywords --delay 0
 if "%N%"=="2" "%PY%" smart_home_test.py speed
 if "%N%"=="3" "%PY%" smart_home_test.py stove
+if /i "%N%"=="3w" "%PY%" smart_home_test.py stove --alone --trials 5
 if "%N%"=="4" "%PY%" smart_home_test.py unplug
 if "%N%"=="5" "%PY%" smart_home_test.py many
 if "%N%"=="6" "%PY%" memory_test.py remember

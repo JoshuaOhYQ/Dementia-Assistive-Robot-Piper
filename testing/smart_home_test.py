@@ -332,15 +332,16 @@ def test_stove(home, diary, rec, a):
     warn, cut = config.RULES["stove_warn_after_s"], config.RULES["stove_cutoff_after_s"]
     said: list[tuple] = []
     eng = RuleEngine(home, diary, speak=lambda t: said.append((time.time(), t)), alert=lambda t: None)
-    count = lambda: home.sensors.get("stove_unattended_seconds", {}).get("value", "")   # noqa: E731
+    count = lambda: home.sensors.get("stove_unattended_seconds", home.sensors.get("stove_on_seconds", {})).get("value", "")   # noqa: E731
     try:
-        for i, kind in enumerate(["left alone"] * a.trials + ["person returns"] * (a.trials // 2), 1):
+        for i, kind in enumerate(["left alone"] * a.trials + ["person returns"] * (0 if a.alone else a.trials // 2), 1):
             print(f"\n  Trial {i}: {kind.upper()}")
             if home.states["stove"].state == "on":
                 home.command("stove", "off", source="rule")
             end = time.time() + 20                       # let the board's old count return to 0
             while time.time() < end and (count() or 0) > 0:
                 time.sleep(0.2)
+            eng.tick()                                   # server.py ticks all the time: with the stove off this re-arms the warning
             ask("Press Enter, then press the stove knob ON" +
                 (" and move away from the sensor." if kind == "left alone" else
                  ". Pass your hand in front of the sensor every 15 s until told to stop."))
@@ -357,8 +358,9 @@ def test_stove(home, diary, rec, a):
                 if time.time() - last >= 5:                      # same 5 s tick as server.py
                     eng.tick()
                     last = time.time()
-                if said and warned is None:
-                    warned, wc = said[0][0] - t0, count()
+                early = [t for t, words in said if "turned the stove off" not in words]     # not the "I have turned it off" sentence
+                if early and warned is None:
+                    warned, wc = early[0] - t0, count()
                     print(f"      warning after {warned:.0f} s")
                 time.sleep(0.05)
             off = home.states["stove"].state == "off"
@@ -384,8 +386,13 @@ def test_stove(home, diary, rec, a):
     acc = [acc_row(k.capitalize(), [r for r in rec.rows if r["type"] == k])
            for k in dict.fromkeys(r["type"] for r in rec.rows)]
     cuts = [r["off_after_s"] for r in rec.rows if r["type"] == "left alone" and r["result"] == "PASS"]
+    warns = [r["warning_after_s"] for r in rec.rows if r["type"] == "left alone" and r["warning_after_s"] != ""]
     note = ["Times start when the stove is switched on. The board starts its own count again each time it sees someone, "
             "so a sighting near the start makes the time longer."]
+    if warns:
+        s = times(warns)
+        note.insert(0, f"Spoken warning came first in {len(warns)} of {sum(r['type'] == 'left alone' for r in rec.rows)} trials: "
+                       f"median {s['median']:.0f} s, fastest {s['min']:.0f} s, slowest {s['max']:.0f} s.")
     if cuts:
         s = times(cuts)
         note.insert(0, f"Time until the stove was off: median {s['median']:.0f} s, fastest {s['min']:.0f} s, slowest {s['max']:.0f} s.")
@@ -459,6 +466,7 @@ def main():
     p.add_argument("test", choices=TESTS)
     p.add_argument("--rounds", type=int, default=3)
     p.add_argument("--trials", type=int, default=10, help="stove: trials left alone (half as many with a person)")
+    p.add_argument("--alone", action="store_true", help="stove: only the left alone trials")
     p.add_argument("--count", type=int, default=100, help="many: number of orders")
     p.add_argument("--llm", choices=["gemini", "keywords"], default="gemini")
     p.add_argument("--delay", type=float, default=4.0, help="seconds between phrases (Gemini free limit)")

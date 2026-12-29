@@ -187,6 +187,8 @@ def gemini_reason() -> str:
         day = "perday" in low.replace(" ", "").replace("_", "")
         return ("the free limit for today is used up (429). Try again tomorrow or use another key." if day
                 else "too many questions in a short time (429).")
+    if "404" in e:
+        return f"Google does not know this model name or version (404). Waiting will not help. {e[:160]}"
     if "503" in e or "unavailable" in low or "overloaded" in low:
         return "Google's server is busy (503)."
     if "api key" in low or "api_key" in low or "401" in e or "403" in e:
@@ -216,7 +218,7 @@ def run_phrase(home, diary, case, rnd, rec, eyes, not_run) -> None:
         rec.info["Gemini did not answer"] = f"{int(rec.info.get('Gemini did not answer', '0').split()[0]) + 1} times (asked again, not counted)"
         rec.info["Last Gemini error"] = gemini_reason()
         print(f"      Gemini did not answer: {gemini_reason()}")
-        if tries <= 2:
+        if tries <= 2 and "(404)" not in gemini_reason():
             wait = 20 * tries
             print(f"      Waiting {wait} s, then trying the same sentence again...")
             time.sleep(wait)

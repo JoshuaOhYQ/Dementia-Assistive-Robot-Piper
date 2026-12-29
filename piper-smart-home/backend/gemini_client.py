@@ -33,7 +33,9 @@ class _NewSdkModel:
     def __init__(self, api_key: str, model: str):
         from google import genai
         from google.genai import types
-        self._client = genai.Client(api_key=api_key)
+        # v1beta: google-genai 3.0 changed its default to v1, which does not have the
+        # '-latest' model names (404). robot_server already asks for v1beta.
+        self._client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
         self._types = types
         self._name = model
 

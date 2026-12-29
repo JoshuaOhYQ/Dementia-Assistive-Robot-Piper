@@ -180,6 +180,22 @@ def expected(case) -> str:
     return f"{name} about {value} %" if value is not None else f"{name} slower"
 
 
+def gemini_reason() -> str:
+    e = str(getattr(gemini_client, "last_error", "") or "no reason given")
+    low = e.lower()
+    if "429" in e or "resource_exhausted" in low:
+        day = "perday" in low.replace(" ", "").replace("_", "")
+        return ("the free limit for today is used up (429). Try again tomorrow or use another key." if day
+                else "too many questions in a short time (429).")
+    if "503" in e or "unavailable" in low or "overloaded" in low:
+        return "Google's server is busy (503)."
+    if "api key" in low or "api_key" in low or "401" in e or "403" in e:
+        return "the Gemini key was refused. Check robot_server/.env."
+    if "getaddrinfo" in low or "connect" in low or "resolve" in low:
+        return "no internet connection."
+    return e[:200]
+
+
 def run_phrase(home, diary, case, rnd, rec, eyes, not_run) -> None:
     phrase, dev, action, value, cat = case
     problem = prepare(home, dev, action, value, phrase)
@@ -187,8 +203,26 @@ def run_phrase(home, diary, case, rnd, rec, eyes, not_run) -> None:
         print(f"      SKIPPED, could not prepare the device: {problem}")
         not_run.append(f"Round {rnd}: {phrase} ({problem})")
         return
-    before, fails = snap(home), gemini_client.fallback_count
-    res = pipeline.process(phrase, home, diary, source="voice", remember=False)
+    if dev is not None:
+        print(f"      (Getting ready: the script itself just set {', '.join(devs(dev))} to {show(snap(home)[devs(dev)[0]])}. Not PIPER.)")
+    tries = 0
+    while True:
+        before, fails = snap(home), gemini_client.fallback_count
+        res = pipeline.process(phrase, home, diary, source="voice", remember=False)
+        if gemini_client.fallback_count == fails:
+            break
+        # Gemini did not answer, so the keywords did. That is not a test of Gemini: ask again.
+        tries += 1
+        rec.info["Gemini did not answer"] = f"{int(rec.info.get('Gemini did not answer', '0').split()[0]) + 1} times (asked again, not counted)"
+        rec.info["Last Gemini error"] = gemini_reason()
+        print(f"      Gemini did not answer: {gemini_reason()}")
+        if tries <= 2:
+            wait = 20 * tries
+            print(f"      Waiting {wait} s, then trying the same sentence again...")
+            time.sleep(wait)
+        elif ask("Still no answer. Enter = try again, q = stop and save the finished tests.").lower().startswith("q"):
+            raise KeyboardInterrupt
+        prepare(home, dev, action, value, phrase)
     time.sleep(0.4)
     after = snap(home)
     ok, why = judge(case, before, after, res)
@@ -261,7 +295,7 @@ def test_commands(home, diary, rec, a):
               "The interval goes below the target, so more tests are needed to be sure." if pct >= TARGET else ""),
            "The same phrases are repeated in each round, so the tests are not fully independent. "
            "The real uncertainty is a little larger than the interval shows.",
-           f"Gemini failed and keywords answered instead in {dropped} of {len(rows)} tests."]
+           f"Keywords answered instead of Gemini in {dropped} of {len(rows)} counted tests."]
     if rounds == 1:
         say = [x for x in say if "in each round" not in x]
     silent = list(dict.fromkeys(r["phrase"] for r in rows if r["has_house_word"] == "no" and r["expected"] != "nothing changes"))

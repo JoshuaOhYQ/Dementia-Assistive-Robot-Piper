@@ -242,6 +242,8 @@ def test_caregiver(piper, rec):
     for s in (save("medicine", "Metformin", "8am", "500 mg"), save("medicine", "Amlodipine", "9pm", "5 mg"),
               save("activity", "Morning walk", "7am")):
         piper.send(**s)
+    print("\n  The script made a pretend schedule in a new, empty database. It is not your real schedule.")
+    print("  Start: Metformin 500 mg at 8 AM, Amlodipine 5 mg at 9 PM, Morning walk at 7 AM.")
     when, sched, tom = "When do I take my medicine?", "What is my medicine schedule?", "What do I have tomorrow?"
     steps = [   # what the carer changes, the change, question, must be said, must NOT be said
         ("Metformin from 8 AM to 9 AM", save("medicine", "Metformin", "9am", "500 mg"), when, r"Metformin[^.]*at 9 AM", r"Metformin[^.]*at 8 AM"),
@@ -257,6 +259,8 @@ def test_caregiver(piper, rec):
         ("Remove Metformin", dict(op="remove", name="Metformin"), sched, r"Amlodipine", r"Metformin"),
     ]
     for text, change, q, want, never in steps:
+        print(f"\n  ----- The script just changed the schedule: {text}")
+        print("        PASS = PIPER says this new information.")
         time.sleep(1.1)
         piper.send(**change)
         reply, ms = piper.say(q)
